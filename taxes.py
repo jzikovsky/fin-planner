@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import Annotated
 
 
 # 2026 Federal Tax Parameters (Single Filer, IRS Rev. Proc. 2025-32 & OBBBA)
@@ -34,38 +35,81 @@ RENTAL_PAL_ALLOWANCE = 25_000.0
 RENTAL_PAL_PHASEOUT_START = 100_000.0
 RENTAL_PAL_PHASEOUT_RATE = 0.50
 
+# 2026 New York State Tax Parameters (Single Filer, IT-2105-I)
+NY_STANDARD_DEDUCTION_2026_SINGLE = 8_000.0
+NY_IRA_EXCLUSION_2026 = 20_000.0
+NY_RECAPTURE_START_SINGLE = 107_650.0
+
+NY_BRACKETS_2026_SINGLE: tuple[tuple[float, float], ...] = (
+  (8_500.0, 0.039),
+  (11_700.0, 0.044),
+  (13_900.0, 0.0515),
+  (80_650.0, 0.054),
+  (215_400.0, 0.059),
+  (1_077_550.0, 0.0685),
+  (5_000_000.0, 0.0965),
+  (25_000_000.0, 0.103),
+  (float("inf"), 0.109),
+)
+
+
+@dataclass(frozen=True)
+class FieldSpec:
+  """UI/slider metadata attached via typing.Annotated on AnnualIncome fields."""
+  label: str
+  min_val: float
+  max_val: float
+  step: float = 1.0
+  default: float = 0.0
+
 
 @dataclass
 class AnnualIncome:
   # Applicable year
-  year: int
+  year: Annotated[int, FieldSpec("Tax Year", 2026, 2035, step=1, default=2026)]
   # Age of the taxpayer at the end of the year
-  age: int
+  age: Annotated[int, FieldSpec("Age", 18, 100, step=1, default=40)]
   # Ordinary W2 income
-  employment_income: float
+  employment_income: Annotated[float, FieldSpec("Employment Income (W2)", 0.0, 500_000.0, step=1_000.0)]
   # Interest income
-  taxable_interest: float
+  taxable_interest: Annotated[float, FieldSpec("Taxable Interest", 0.0, 100_000.0, step=500.0)]
   # Total dividend income (includes qualified)
-  ordinary_dividends: float
+  ordinary_dividends: Annotated[float, FieldSpec("Ordinary Dividends (Total)", 0.0, 150_000.0, step=500.0)]
   # Qualified dividends (taxed at capital-gains tax rate)
-  qualified_dividends: float
+  qualified_dividends: Annotated[float, FieldSpec("Qualified Dividends", 0.0, 150_000.0, step=500.0)]
 
   # Taxable money taken out of Trad IRA
-  traditional_ira_distributions: float
+  traditional_ira_distributions: Annotated[float, FieldSpec("Traditional IRA Distributions", 0.0, 300_000.0, step=1_000.0)]
   # Long-term capital gains. We ignore short-term gains
-  capital_gains_lt: float
+  capital_gains_lt: Annotated[float, FieldSpec("Long-Term Capital Gains", 0.0, 200_000.0, step=1_000.0)]
 
   # Actual rental income minus same-year deductions (ongoing costs)
-  net_rental_income: float
+  net_rental_income: Annotated[float, FieldSpec("Net Rental Income", 0.0, 150_000.0, step=500.0)]
   # For rental properly, amount of the depreciation of the building for this year (spread over 27.5 years)
-  rental_capital_depreciation: float
+  rental_capital_depreciation: Annotated[float, FieldSpec("Rental Capital Depreciation", 0.0, 100_000.0, step=500.0)]
 
   # Retirement benefits received
-  social_security_benefits: float
+  social_security_benefits: Annotated[float, FieldSpec("Social Security Benefits", 0.0, 80_000.0, step=500.0)]
 
-  def calculate_federal_tax(self) -> float:
+  def calculate_federal_tax(self) -> "AnnualTaxes":
     """Calculate 2026 federal tax owing (single, no dependents, standard deduction)."""
     return calculate_federal_tax(self)
+
+  def calculate_new_york_tax(self, taxes: "AnnualTaxes | None" = None) -> float:
+    """Calculate 2026 New York State tax owing (single, no dependents, standard deduction)."""
+    return calculate_new_york_tax(self, taxes)
+
+
+@dataclass
+class AnnualTaxes:
+  # Adjusted gross income
+  agi: float
+  # Federal taxable income
+  taxable_income: float
+  # Total federal taxes to pay
+  federal_taxes: float
+  # New York state tax
+  new_york_taxes: float = 0.0
 
 
 def _taxable_social_security(non_ss_agi: float, ss_benefits: float) -> float:
@@ -130,17 +174,8 @@ def _preferential_gains_tax(
   return 0.15 * taxed_at_15 + 0.20 * taxed_at_20
 
 
-def calculate_federal_tax(income: AnnualIncome) -> float:
-  """Calculate 2026 federal tax owing for a single filer with no dependents.
-
-  Assumptions:
-  - Single filing status, no dependents, not blind.
-  - Standard deduction (plus age 65+ additional standard deduction and the
-    OBBBA enhanced senior deduction, phased out by MAGI).
-  - 2026 IRS tax year rates (Rev. Proc. 2025-32).
-  - Ignores Alternative Minimum Tax (AMT) and tax credits (e.g., EIC).
-  - Includes Net Investment Income Tax (3.8%) and Additional Medicare Tax (0.9%).
-  """
+def _compute_non_ss_agi(income: AnnualIncome) -> tuple[float, float, float, float]:
+  """Validate income and compute non-Social-Security AGI and investment components."""
   if income.qualified_dividends > income.ordinary_dividends + 1e-6:
     raise ValueError("qualified_dividends cannot exceed ordinary_dividends")
 
@@ -184,6 +219,21 @@ def calculate_federal_tax(income: AnnualIncome) -> float:
     + capital_gain_for_agi
     + taxable_rental
   )
+  return non_ss_agi, qualified_divs, net_ltcg, taxable_rental
+
+
+def calculate_federal_tax(income: AnnualIncome) -> AnnualTaxes:
+  """Calculate 2026 federal tax owing for a single filer with no dependents.
+
+  Assumptions:
+  - Single filing status, no dependents, not blind.
+  - Standard deduction (plus age 65+ additional standard deduction and the
+    OBBBA enhanced senior deduction, phased out by MAGI).
+  - 2026 IRS tax year rates (Rev. Proc. 2025-32).
+  - Ignores Alternative Minimum Tax (AMT) and tax credits (e.g., EIC).
+  - Includes Net Investment Income Tax (3.8%) and Additional Medicare Tax (0.9%).
+  """
+  non_ss_agi, qualified_divs, net_ltcg, taxable_rental = _compute_non_ss_agi(income)
   taxable_ss = _taxable_social_security(non_ss_agi, income.social_security_benefits)
   agi = non_ss_agi + taxable_ss
 
@@ -222,4 +272,71 @@ def calculate_federal_tax(income: AnnualIncome) -> float:
     income.employment_income - ADDITIONAL_MEDICARE_THRESHOLD_SINGLE,
   )
 
-  return round(ordinary_tax + ltcg_tax + niit + additional_medicare, 2)
+  federal_taxes = round(ordinary_tax + ltcg_tax + niit + additional_medicare, 2)
+  return AnnualTaxes(
+    agi=round(agi, 2),
+    taxable_income=round(taxable_income, 2),
+    federal_taxes=federal_taxes,
+  )
+
+
+def calculate_new_york_tax(
+  income: AnnualIncome,
+  taxes: AnnualTaxes | None = None,
+) -> float:
+  """Calculate 2026 New York State income tax owing (single, full-year NYS resident).
+
+  Assumptions:
+  - Single filing status, no dependents, standard deduction ($8,000).
+  - Full-year NYS resident outside NYC and Yonkers (no local city taxes).
+  - 2026 NYS tax rates and tax benefit recapture worksheets (Form IT-2105-I).
+  - Social Security benefits are 100% exempt.
+  - Up to $20,000 Traditional IRA exclusion for taxpayers age 60+ at year-end
+    (ensuring age 59.5+ for the full tax year).
+  - If an AnnualTaxes object is provided, updates its new_york_taxes field.
+  """
+  non_ss_agi, _qualified_divs, _net_ltcg, _taxable_rental = _compute_non_ss_agi(income)
+
+  ira_exclusion = (
+    min(NY_IRA_EXCLUSION_2026, max(0.0, income.traditional_ira_distributions))
+    if income.age >= 60
+    else 0.0
+  )
+  ny_agi = max(0.0, non_ss_agi - ira_exclusion)
+  ny_taxable_income = max(0.0, ny_agi - NY_STANDARD_DEDUCTION_2026_SINGLE)
+
+  if ny_taxable_income <= 0.0:
+    ny_tax = 0.0
+  elif ny_agi <= NY_RECAPTURE_START_SINGLE:
+    ny_tax = _progressive_tax(ny_taxable_income, NY_BRACKETS_2026_SINGLE)
+  elif ny_agi > 25_000_000.0:
+    ny_tax = 0.109 * ny_taxable_income
+  elif ny_taxable_income <= 215_400.0:
+    # Worksheet 7 (2026 IT-2105-I): phase from schedule tax to flat 5.90%
+    flat_tax = 0.059 * ny_taxable_income
+    if ny_agi >= 157_650.0:
+      ny_tax = flat_tax
+    else:
+      sched_tax = _progressive_tax(ny_taxable_income, NY_BRACKETS_2026_SINGLE)
+      frac = round((ny_agi - NY_RECAPTURE_START_SINGLE) / 50_000.0, 4)
+      ny_tax = sched_tax + (flat_tax - sched_tax) * frac
+  elif ny_taxable_income <= 1_077_550.0:
+    # Worksheet 8 (2026 IT-2105-I)
+    sched_tax = _progressive_tax(ny_taxable_income, NY_BRACKETS_2026_SINGLE)
+    frac = min(1.0, max(0.0, round((ny_agi - 215_400.0) / 50_000.0, 4)))
+    ny_tax = sched_tax + 567.0 + 2_047.0 * frac
+  elif ny_taxable_income <= 5_000_000.0:
+    # Worksheet 9 (2026 IT-2105-I)
+    sched_tax = _progressive_tax(ny_taxable_income, NY_BRACKETS_2026_SINGLE)
+    frac = min(1.0, max(0.0, round((ny_agi - 1_077_550.0) / 50_000.0, 4)))
+    ny_tax = sched_tax + 2_614.0 + 30_172.0 * frac
+  else:
+    # Worksheet 10 (2026 IT-2105-I)
+    sched_tax = _progressive_tax(ny_taxable_income, NY_BRACKETS_2026_SINGLE)
+    frac = min(1.0, max(0.0, round((ny_agi - 5_000_000.0) / 50_000.0, 4)))
+    ny_tax = sched_tax + 32_786.0 + 32_500.0 * frac
+
+  rounded_ny_tax = round(ny_tax, 2)
+  if taxes is not None:
+    taxes.new_york_taxes = rounded_ny_tax
+  return rounded_ny_tax
