@@ -1,0 +1,225 @@
+from dataclasses import dataclass
+
+
+# 2026 Federal Tax Parameters (Single Filer, IRS Rev. Proc. 2025-32 & OBBBA)
+STANDARD_DEDUCTION_2026_SINGLE = 16_100.0
+ADDITIONAL_STANDARD_DEDUCTION_65_PLUS_2026_SINGLE = 2_050.0
+SENIOR_BONUS_DEDUCTION_2026 = 6_000.0
+SENIOR_BONUS_PHASEOUT_START_SINGLE = 75_000.0
+SENIOR_BONUS_PHASEOUT_RATE = 0.06
+
+ORDINARY_BRACKETS_2026_SINGLE: tuple[tuple[float, float], ...] = (
+  (12_400.0, 0.10),
+  (50_400.0, 0.12),
+  (105_700.0, 0.22),
+  (201_775.0, 0.24),
+  (256_225.0, 0.32),
+  (640_600.0, 0.35),
+  (float("inf"), 0.37),
+)
+
+LTCG_0_MAX_2026_SINGLE = 49_450.0
+LTCG_15_MAX_2026_SINGLE = 545_500.0
+
+SS_TIER1_THRESHOLD_SINGLE = 25_000.0
+SS_TIER2_THRESHOLD_SINGLE = 34_000.0
+
+NIIT_RATE = 0.038
+NIIT_THRESHOLD_SINGLE = 200_000.0
+ADDITIONAL_MEDICARE_RATE = 0.009
+ADDITIONAL_MEDICARE_THRESHOLD_SINGLE = 200_000.0
+
+MAX_ANNUAL_CAPITAL_LOSS_DEDUCTION = 3_000.0
+RENTAL_PAL_ALLOWANCE = 25_000.0
+RENTAL_PAL_PHASEOUT_START = 100_000.0
+RENTAL_PAL_PHASEOUT_RATE = 0.50
+
+
+@dataclass
+class AnnualIncome:
+  # Applicable year
+  year: int
+  # Age of the taxpayer at the end of the year
+  age: int
+  # Ordinary W2 income
+  employment_income: float
+  # Interest income
+  taxable_interest: float
+  # Total dividend income (includes qualified)
+  ordinary_dividends: float
+  # Qualified dividends (taxed at capital-gains tax rate)
+  qualified_dividends: float
+
+  # Taxable money taken out of Trad IRA
+  traditional_ira_distributions: float
+  # Long-term capital gains. We ignore short-term gains
+  capital_gains_lt: float
+
+  # Actual rental income minus same-year deductions (ongoing costs)
+  net_rental_income: float
+  # For rental properly, amount of the depreciation of the building for this year (spread over 27.5 years)
+  rental_capital_depreciation: float
+
+  # Retirement benefits received
+  social_security_benefits: float
+
+  def calculate_federal_tax(self) -> float:
+    """Calculate 2026 federal tax owing (single, no dependents, standard deduction)."""
+    return calculate_federal_tax(self)
+
+
+def _taxable_social_security(non_ss_agi: float, ss_benefits: float) -> float:
+  """Compute taxable portion of Social Security benefits per IRS Form 1040 worksheet (Single)."""
+  if ss_benefits <= 0.0:
+    return 0.0
+
+  provisional_income = non_ss_agi + 0.5 * ss_benefits
+  if provisional_income <= SS_TIER1_THRESHOLD_SINGLE:
+    return 0.0
+
+  if provisional_income <= SS_TIER2_THRESHOLD_SINGLE:
+    return min(
+      0.5 * ss_benefits,
+      0.5 * (provisional_income - SS_TIER1_THRESHOLD_SINGLE),
+    )
+
+  tier1 = min(
+    0.5 * ss_benefits,
+    0.5 * (SS_TIER2_THRESHOLD_SINGLE - SS_TIER1_THRESHOLD_SINGLE),
+  )
+  tier2 = 0.85 * (provisional_income - SS_TIER2_THRESHOLD_SINGLE)
+  return min(0.85 * ss_benefits, tier1 + tier2)
+
+
+def _progressive_tax(
+  income: float,
+  brackets: tuple[tuple[float, float], ...],
+) -> float:
+  """Apply progressive tax brackets to a non-negative taxable income."""
+  if income <= 0.0:
+    return 0.0
+
+  tax = 0.0
+  prev_limit = 0.0
+  for upper_limit, rate in brackets:
+    if income <= prev_limit:
+      break
+    taxable_in_bracket = min(income, upper_limit) - prev_limit
+    tax += taxable_in_bracket * rate
+    prev_limit = upper_limit
+  return tax
+
+
+def _preferential_gains_tax(
+  ordinary_taxable_income: float,
+  preferential_income: float,
+) -> float:
+  """Tax qualified dividends and net LTCG stacked above ordinary taxable income."""
+  if preferential_income <= 0.0:
+    return 0.0
+
+  zero_room = max(0.0, LTCG_0_MAX_2026_SINGLE - ordinary_taxable_income)
+  taxed_at_0 = min(preferential_income, zero_room)
+
+  remaining = preferential_income - taxed_at_0
+  fifteen_start = max(ordinary_taxable_income, LTCG_0_MAX_2026_SINGLE)
+  fifteen_room = max(0.0, LTCG_15_MAX_2026_SINGLE - fifteen_start)
+  taxed_at_15 = min(remaining, fifteen_room)
+
+  taxed_at_20 = remaining - taxed_at_15
+  return 0.15 * taxed_at_15 + 0.20 * taxed_at_20
+
+
+def calculate_federal_tax(income: AnnualIncome) -> float:
+  """Calculate 2026 federal tax owing for a single filer with no dependents.
+
+  Assumptions:
+  - Single filing status, no dependents, not blind.
+  - Standard deduction (plus age 65+ additional standard deduction and the
+    OBBBA enhanced senior deduction, phased out by MAGI).
+  - 2026 IRS tax year rates (Rev. Proc. 2025-32).
+  - Ignores Alternative Minimum Tax (AMT) and tax credits (e.g., EIC).
+  - Includes Net Investment Income Tax (3.8%) and Additional Medicare Tax (0.9%).
+  """
+  if income.qualified_dividends > income.ordinary_dividends + 1e-6:
+    raise ValueError("qualified_dividends cannot exceed ordinary_dividends")
+
+  qualified_divs = min(
+    max(0.0, income.qualified_dividends),
+    max(0.0, income.ordinary_dividends),
+  )
+
+  # Capital gains/losses: up to $3,000 net capital loss deductible against ordinary income.
+  if income.capital_gains_lt >= 0.0:
+    capital_gain_for_agi = income.capital_gains_lt
+    net_ltcg = income.capital_gains_lt
+  else:
+    capital_gain_for_agi = max(-MAX_ANNUAL_CAPITAL_LOSS_DEDUCTION, income.capital_gains_lt)
+    net_ltcg = 0.0
+
+  # Rental income after depreciation, applying IRC Sec. 469(i) $25k passive loss allowance.
+  raw_rental = income.net_rental_income - income.rental_capital_depreciation
+  if raw_rental >= 0.0:
+    taxable_rental = raw_rental
+  else:
+    magi_for_pal = (
+      income.employment_income
+      + income.taxable_interest
+      + income.ordinary_dividends
+      + income.traditional_ira_distributions
+      + capital_gain_for_agi
+    )
+    pal_allowance = max(
+      0.0,
+      RENTAL_PAL_ALLOWANCE
+      - RENTAL_PAL_PHASEOUT_RATE * max(0.0, magi_for_pal - RENTAL_PAL_PHASEOUT_START),
+    )
+    taxable_rental = -min(-raw_rental, pal_allowance)
+
+  non_ss_agi = (
+    income.employment_income
+    + income.taxable_interest
+    + income.ordinary_dividends
+    + income.traditional_ira_distributions
+    + capital_gain_for_agi
+    + taxable_rental
+  )
+  taxable_ss = _taxable_social_security(non_ss_agi, income.social_security_benefits)
+  agi = non_ss_agi + taxable_ss
+
+  # 2026 standard deduction + OBBBA enhanced senior deduction (if age >= 65).
+  deduction = STANDARD_DEDUCTION_2026_SINGLE
+  if income.age >= 65:
+    deduction += ADDITIONAL_STANDARD_DEDUCTION_65_PLUS_2026_SINGLE
+    senior_bonus = max(
+      0.0,
+      SENIOR_BONUS_DEDUCTION_2026
+      - SENIOR_BONUS_PHASEOUT_RATE * max(0.0, agi - SENIOR_BONUS_PHASEOUT_START_SINGLE),
+    )
+    deduction += senior_bonus
+
+  taxable_income = max(0.0, agi - deduction)
+
+  # Qualified Dividends and Capital Gain Tax Worksheet stacking.
+  preferential_income = qualified_divs + net_ltcg
+  ordinary_taxable_income = max(0.0, taxable_income - preferential_income)
+  taxed_preferential = taxable_income - ordinary_taxable_income
+
+  ordinary_tax = _progressive_tax(ordinary_taxable_income, ORDINARY_BRACKETS_2026_SINGLE)
+  ltcg_tax = _preferential_gains_tax(ordinary_taxable_income, taxed_preferential)
+
+  # Net Investment Income Tax (Form 8960) & Additional Medicare Tax (Form 8959).
+  net_investment_income = max(
+    0.0,
+    income.taxable_interest
+    + income.ordinary_dividends
+    + net_ltcg
+    + taxable_rental,
+  )
+  niit = NIIT_RATE * min(net_investment_income, max(0.0, agi - NIIT_THRESHOLD_SINGLE))
+  additional_medicare = ADDITIONAL_MEDICARE_RATE * max(
+    0.0,
+    income.employment_income - ADDITIONAL_MEDICARE_THRESHOLD_SINGLE,
+  )
+
+  return round(ordinary_tax + ltcg_tax + niit + additional_medicare, 2)
