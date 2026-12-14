@@ -6,9 +6,6 @@ from typing import Annotated
 # 2026 Federal Tax Parameters (Single Filer, IRS Rev. Proc. 2025-32 & OBBBA)
 STANDARD_DEDUCTION_2026_SINGLE = 16_100.0
 ADDITIONAL_STANDARD_DEDUCTION_65_PLUS_2026_SINGLE = 2_050.0
-SENIOR_BONUS_DEDUCTION_2026 = 6_000.0
-SENIOR_BONUS_PHASEOUT_START_SINGLE = 75_000.0
-SENIOR_BONUS_PHASEOUT_RATE = 0.06
 
 ORDINARY_BRACKETS_2026_SINGLE: tuple[tuple[float, float], ...] = (
   (12_400.0, 0.10),
@@ -83,6 +80,7 @@ class NYHealthPlan(StrEnum):
   MEDICAID = "NY Medicaid"
   ESSENTIAL_PLAN = "NY Essential Plan"
   ACA_BRONZE = "ACA Bronze"
+  MEDICARE = "Medicare A+B+D+G(high-ded)"
 
 
 @dataclass(frozen=True)
@@ -147,6 +145,7 @@ class AnnualIncome:
     """Compute applicable NY health plan and after-subsidy premium based on AGI."""
     return calculate_ny_health_insurance(
       self.calculate_federal_tax().agi,
+      self.age,
       bronze_monthly_premium=bronze_monthly_premium,
       slcsp_monthly_premium=slcsp_monthly_premium,
     )
@@ -163,17 +162,7 @@ class AnnualTaxes:
   # New York state tax
   new_york_taxes: float = 0.0
 
-  def calculate_ny_health_insurance(
-    self,
-    bronze_monthly_premium: float = ACA_BRONZE_MONTHLY_PREMIUM_2026,
-    slcsp_monthly_premium: float = ACA_BRONZE_MONTHLY_PREMIUM_2026,
-  ) -> HealthInsuranceEstimate:
-    """Compute applicable NY health plan and after-subsidy premium based on self.agi."""
-    return calculate_ny_health_insurance(
-      self.agi,
-      bronze_monthly_premium=bronze_monthly_premium,
-      slcsp_monthly_premium=slcsp_monthly_premium,
-    )
+
 
 
 def _taxable_social_security(non_ss_agi: float, ss_benefits: float) -> float:
@@ -300,12 +289,6 @@ def calculate_federal_tax(income: AnnualIncome) -> AnnualTaxes:
   deduction = STANDARD_DEDUCTION_2026_SINGLE
   if income.age >= 65:
     deduction += ADDITIONAL_STANDARD_DEDUCTION_65_PLUS_2026_SINGLE
-    senior_bonus = max(
-      0.0,
-      SENIOR_BONUS_DEDUCTION_2026
-      - SENIOR_BONUS_PHASEOUT_RATE * max(0.0, agi - SENIOR_BONUS_PHASEOUT_START_SINGLE),
-    )
-    deduction += senior_bonus
 
   taxable_income = max(0.0, agi - deduction)
 
@@ -413,9 +396,52 @@ def _aca_applicable_percentage_2026(fpl_ratio: float) -> float:
       return start_pct + (end_pct - start_pct) * frac
   return 1.0
 
+# ------------ Medicare Premium Calcs -------------
+# 2027 Monthly Baseline Premium Constants (Single Filer, 40+ Work Quarters, Clinton County NY)
+PART_A_MONTHLY = 0.00
+PART_B_STANDARD_2027 = 209.40
+PART_D_PLAN_2027 = 36.00        # Projected 2027 standalone Part D average
+MEDIGAP_HDG_CLINTON_2027 = 75   # Mid-tier Clinton County / Albany region High-Deductible Plan G
+
+# 2027 Single-Filer IRMAA Tiers: (upper_bound_magi, total_part_b_premium, part_d_irmaa_surcharge)
+IRMAA_TIERS_SINGLE_2027 = [
+  (112_000, 209.40, 0.00),
+  (141_000, 293.10, 15.40),
+  (177_000, 418.80, 39.70),
+  (212_000, 544.40, 64.00),
+  (499_999.99, 670.00, 88.30),
+  (float("inf"), 711.80, 96.40),
+]
+
+def estimate_monthly_medicare_premiums(magi: float) -> dict:
+  """
+  Estimate 2027 monthly and annual Medicare premiums for a single filer with 40+ work quarters,
+  covering Parts A, B, D, and Medigap High-Deductible Plan G.
+  Args:
+      magi: Modified Adjusted Gross Income from 2 years prior (2025 tax return for 2027).
+  Returns:
+      Dictionary with monthly component premiums and monthly/annual totals.
+  """
+  part_b, part_d_irmaa = next(
+      (b, d) for limit, b, d in IRMAA_TIERS_SINGLE_2027 if magi <= limit
+  )
+  part_d = round(PART_D_PLAN_2027 + part_d_irmaa, 2)
+  total_monthly = round(PART_A_MONTHLY + part_b + part_d + MEDIGAP_HDG_CLINTON_2027, 2)
+
+  return {
+    "part_a": PART_A_MONTHLY,
+    "part_b": part_b,
+    "part_d": part_d,
+    "medigap_hd_plan_g": MEDIGAP_HDG_CLINTON_2027,
+    "total_monthly": total_monthly,
+    "total_annual": round(total_monthly * 12, 2),
+  }
+# -------------------------------------------------------------------------
+
 
 def calculate_ny_health_insurance(
   agi: float,
+  age: int,
   bronze_monthly_premium: float = ACA_BRONZE_MONTHLY_PREMIUM_2026,
   slcsp_monthly_premium: float = ACA_SLCSP_MONTHLY_PREMIUM_2026,
 ) -> HealthInsuranceEstimate:
@@ -428,9 +454,24 @@ def calculate_ny_health_insurance(
   - ACA Premium Tax Credit (IRC Sec. 36B, Rev. Proc. 2025-25) uses 2025 FPL ($15,650)
     with the 400% FPL ($62,600) subsidy cliff active in 2026.
   """
-  effective_agi = max(0.0, agi)
 
-  if effective_agi <= NY_MEDICAID_MAX_AGI_2026:
+  # NOTE: the ACA MAGI actually adds back untaxed Social Security benefits - we assume this to be zero (no SS before Medicare kicks in)
+  aca_magi = max(0.0, agi)
+
+  # Force Medicare at 65 - ACA is not allowed anyway
+  if (age >= 65):
+    medicare = estimate_monthly_medicare_premiums(aca_magi)
+    medicare_cost = medicare["total_annual"]
+    return HealthInsuranceEstimate(
+        plan=NYHealthPlan.MEDICARE,
+        annual_premium=medicare_cost,
+        monthly_premium=medicare_cost/12,
+        annual_subsidy=0.0,
+    )
+
+
+  if aca_magi <= NY_MEDICAID_MAX_AGI_2026:
+    # Medicaid has no premiums
     return HealthInsuranceEstimate(
       plan=NYHealthPlan.MEDICAID,
       annual_premium=0.0,
@@ -438,7 +479,7 @@ def calculate_ny_health_insurance(
       annual_subsidy=0.0,
     )
 
-  if effective_agi <= NY_ESSENTIAL_PLAN_MAX_AGI_2026:
+  if aca_magi <= NY_ESSENTIAL_PLAN_MAX_AGI_2026:
     return HealthInsuranceEstimate(
       plan=NYHealthPlan.ESSENTIAL_PLAN,
       annual_premium=0.0,
@@ -448,11 +489,11 @@ def calculate_ny_health_insurance(
 
   bronze_annual = 12.0 * bronze_monthly_premium
   slcsp_annual = 12.0 * slcsp_monthly_premium
-  fpl_ratio = effective_agi / ACA_FPL_2025_SINGLE
+  fpl_ratio = aca_magi / ACA_FPL_2025_SINGLE
 
   if fpl_ratio <= ACA_MAX_FPL_RATIO_2026:
     applicable_pct = _aca_applicable_percentage_2026(fpl_ratio)
-    expected_contribution = effective_agi * applicable_pct
+    expected_contribution = aca_magi * applicable_pct
     # Subsidy is based on second-lowest-cost Silver Plan benchmark.
     annual_subsidy = max(0.0, slcsp_annual - expected_contribution)
   else:

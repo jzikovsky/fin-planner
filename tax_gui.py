@@ -137,6 +137,8 @@ class TaxCalculatorApp:
     self._total_tax_var = tk.StringVar()
     self._health_plan_var = tk.StringVar()
     self._health_premium_var = tk.StringVar()
+    self._total_costs_var = tk.StringVar()
+    self._net_income_var = tk.StringVar()
 
     summary_rows = [
       ("Adjusted Gross Income (AGI):", self._agi_var, False),
@@ -146,6 +148,9 @@ class TaxCalculatorApp:
       ("Total Tax Owing:", self._total_tax_var, True),
       ("NY Health Insurance Plan:", self._health_plan_var, False),
       ("Annual Health Premium (After Subsidy):", self._health_premium_var, True),
+      ("Total Annual Costs:", self._total_costs_var, True),
+      ("Net Income:", self._net_income_var, True),
+
     ]
 
     for idx, (caption, var, bold) in enumerate(summary_rows):
@@ -287,7 +292,7 @@ class TaxCalculatorApp:
       income = AnnualIncome(**parsed_values)
       taxes = calculate_federal_tax(income)
       calculate_new_york_tax(income, taxes)
-      health = calculate_ny_health_insurance(taxes.agi)
+      health = calculate_ny_health_insurance(taxes.agi, income.age)
     except ValueError as exc:
       self._clear_results(str(exc))
       return
@@ -302,6 +307,9 @@ class TaxCalculatorApp:
     self._health_premium_var.set(
       f"${health.annual_premium:,.2f} (${health.monthly_premium:,.2f}/mo)"
     )
+    total_costs = health.annual_premium + taxes.federal_taxes + taxes.new_york_taxes
+    self._total_costs_var.set(f"${total_costs:,.2f}")
+    self._net_income_var.set(f"${taxes.agi - total_costs:,.2f}")
 
 
 def main() -> None:
