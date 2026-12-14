@@ -41,6 +41,7 @@ NY_STANDARD_DEDUCTION_2026_SINGLE = 8_000.0
 NY_IRA_EXCLUSION_2026 = 20_000.0
 NY_RECAPTURE_START_SINGLE = 107_650.0
 
+# Tax brackets for NY State
 NY_BRACKETS_2026_SINGLE: tuple[tuple[float, float], ...] = (
   (8_500.0, 0.039),
   (11_700.0, 0.044),
@@ -58,8 +59,10 @@ NY_BRACKETS_2026_SINGLE: tuple[tuple[float, float], ...] = (
 NY_MEDICAID_MAX_AGI_2026 = 22_025.0  # 138% of $15,960 rounded
 NY_ESSENTIAL_PLAN_MAX_AGI_2026 = 31_920.0  # 200% of $15,960
 
+# Federal Poverty Level for ACA:
 # 2026 ACA PTC uses 2025 HHS FPL ($15,650) per 26 CFR 1.36B-1(h) & IRS Rev. Proc. 2025-25
 ACA_FPL_2025_SINGLE = 15_650.0
+# Subsidies abruptly end at this FPL multiple
 ACA_MAX_FPL_RATIO_2026 = 4.0  # 400% FPL cliff returned for 2026
 # Expected cost of an ACA Bronze plan (unsubsidized)
 ACA_BRONZE_MONTHLY_PREMIUM_2026 = 1_000.0

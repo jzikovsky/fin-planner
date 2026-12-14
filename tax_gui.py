@@ -86,9 +86,21 @@ class TaxCalculatorApp:
         to=spec.max_val,
         orient=tk.HORIZONTAL,
         length=260,
+        takefocus=True,
         command=lambda raw, n=name: self._on_slider_move(n, raw),
       )
       scale.grid(row=row_idx, column=1, sticky="ew", padx=(0, 12), pady=4)
+
+      # Focus slider on click and move by spec.step on arrow / navigation keys.
+      scale.bind("<Button-1>", lambda _e, s=scale: s.focus_set())
+      scale.bind("<Left>", lambda _e, n=name: self._on_slider_step(n, -1))
+      scale.bind("<Down>", lambda _e, n=name: self._on_slider_step(n, -1))
+      scale.bind("<Right>", lambda _e, n=name: self._on_slider_step(n, 1))
+      scale.bind("<Up>", lambda _e, n=name: self._on_slider_step(n, 1))
+      scale.bind("<Prior>", lambda _e, n=name: self._on_slider_step(n, 5))
+      scale.bind("<Next>", lambda _e, n=name: self._on_slider_step(n, -5))
+      scale.bind("<Home>", lambda _e, n=name: self._on_slider_jump(n, to_max=False))
+      scale.bind("<End>", lambda _e, n=name: self._on_slider_jump(n, to_max=True))
 
       var = tk.StringVar(value=_format_value(initial_val, field_type))
       entry = ttk.Entry(grid_frame, textvariable=var, width=14, justify="right")
@@ -97,6 +109,8 @@ class TaxCalculatorApp:
       entry.bind("<KeyRelease>", lambda _e, n=name: self._on_entry_change(n))
       entry.bind("<FocusOut>", lambda _e, n=name: self._on_entry_commit(n))
       entry.bind("<Return>", lambda _e, n=name: self._on_entry_commit(n))
+      entry.bind("<Up>", lambda _e, n=name: self._on_slider_step(n, 1))
+      entry.bind("<Down>", lambda _e, n=name: self._on_slider_step(n, -1))
 
       self._scales[name] = scale
       self._entry_vars[name] = var
@@ -168,12 +182,9 @@ class TaxCalculatorApp:
 
     self._recalculate()
 
-  def _on_slider_move(self, name: str, raw_val: str) -> None:
-    if self._updating:
-      return
-
+  def _apply_slider_value(self, name: str, raw_val: float) -> None:
     field_type, spec = self._meta[name]
-    val = float(raw_val)
+    val = raw_val
     if spec.step > 0:
       val = round((val - spec.min_val) / spec.step) * spec.step + spec.min_val
     val = min(max(val, spec.min_val), spec.max_val)
@@ -183,11 +194,29 @@ class TaxCalculatorApp:
 
     self._updating = True
     try:
+      self._scales[name].set(val)
       self._entry_vars[name].set(_format_value(typed_val, field_type))
     finally:
       self._updating = False
 
     self._recalculate()
+
+  def _on_slider_move(self, name: str, raw_val: str) -> None:
+    if self._updating:
+      return
+    self._apply_slider_value(name, float(raw_val))
+
+  def _on_slider_step(self, name: str, delta_steps: int) -> str:
+    _field_type, spec = self._meta[name]
+    step = spec.step if spec.step > 0 else 1.0
+    current = float(self._values[name])
+    self._apply_slider_value(name, current + delta_steps * step)
+    return "break"
+
+  def _on_slider_jump(self, name: str, to_max: bool) -> str:
+    _field_type, spec = self._meta[name]
+    self._apply_slider_value(name, spec.max_val if to_max else spec.min_val)
+    return "break"
 
   def _parse_entry(self, name: str) -> int | float | None:
     field_type, _spec = self._meta[name]
