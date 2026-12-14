@@ -8,6 +8,7 @@ from taxes import (
   FieldSpec,
   calculate_federal_tax,
   calculate_new_york_tax,
+  calculate_ny_health_insurance,
 )
 
 
@@ -111,7 +112,7 @@ class TaxCalculatorApp:
       self._updating = False
 
     # Bottom result box
-    result_frame = ttk.LabelFrame(container, text="2026 Tax Summary", padding=10)
+    result_frame = ttk.LabelFrame(container, text="2026 Tax & Health Insurance Summary", padding=10)
     result_frame.grid(row=1, column=0, sticky="ew", pady=(12, 0))
     result_frame.columnconfigure(1, weight=1)
 
@@ -120,6 +121,8 @@ class TaxCalculatorApp:
     self._fed_tax_var = tk.StringVar()
     self._ny_tax_var = tk.StringVar()
     self._total_tax_var = tk.StringVar()
+    self._health_plan_var = tk.StringVar()
+    self._health_premium_var = tk.StringVar()
 
     summary_rows = [
       ("Adjusted Gross Income (AGI):", self._agi_var, False),
@@ -127,6 +130,8 @@ class TaxCalculatorApp:
       ("Federal Tax Owing:", self._fed_tax_var, True),
       ("New York State Tax Owing:", self._ny_tax_var, True),
       ("Total Tax Owing:", self._total_tax_var, True),
+      ("NY Health Insurance Plan:", self._health_plan_var, False),
+      ("Annual Health Premium (After Subsidy):", self._health_premium_var, True),
     ]
 
     for idx, (caption, var, bold) in enumerate(summary_rows):
@@ -143,7 +148,7 @@ class TaxCalculatorApp:
         textvariable=var,
         state="readonly",
         justify="right",
-        width=18,
+        width=22,
         font=font,
       ).grid(row=idx, column=1, sticky="e", pady=2)
 
@@ -234,6 +239,8 @@ class TaxCalculatorApp:
       self._fed_tax_var,
       self._ny_tax_var,
       self._total_tax_var,
+      self._health_plan_var,
+      self._health_premium_var,
     ):
       var.set("--")
     self._status_var.set(message)
@@ -251,6 +258,7 @@ class TaxCalculatorApp:
       income = AnnualIncome(**parsed_values)
       taxes = calculate_federal_tax(income)
       calculate_new_york_tax(income, taxes)
+      health = calculate_ny_health_insurance(taxes.agi)
     except ValueError as exc:
       self._clear_results(str(exc))
       return
@@ -261,6 +269,10 @@ class TaxCalculatorApp:
     self._fed_tax_var.set(f"${taxes.federal_taxes:,.2f}")
     self._ny_tax_var.set(f"${taxes.new_york_taxes:,.2f}")
     self._total_tax_var.set(f"${taxes.federal_taxes + taxes.new_york_taxes:,.2f}")
+    self._health_plan_var.set(health.plan.value)
+    self._health_premium_var.set(
+      f"${health.annual_premium:,.2f} (${health.monthly_premium:,.2f}/mo)"
+    )
 
 
 def main() -> None:

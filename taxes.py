@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Annotated
 
 
@@ -52,6 +53,42 @@ NY_BRACKETS_2026_SINGLE: tuple[tuple[float, float], ...] = (
   (float("inf"), 0.109),
 )
 
+# 2026 NY Health Insurance & ACA Subsidy Parameters (Single Household of 1)
+# NY Medicaid & Essential Plan use 2026 HHS FPL ($15,960); Essential Plan capped at 200% FPL (eff. July 1, 2026)
+NY_MEDICAID_MAX_AGI_2026 = 22_025.0  # 138% of $15,960 rounded
+NY_ESSENTIAL_PLAN_MAX_AGI_2026 = 31_920.0  # 200% of $15,960
+
+# 2026 ACA PTC uses 2025 HHS FPL ($15,650) per 26 CFR 1.36B-1(h) & IRS Rev. Proc. 2025-25
+ACA_FPL_2025_SINGLE = 15_650.0
+ACA_MAX_FPL_RATIO_2026 = 4.0  # 400% FPL cliff returned for 2026
+# Expected cost of an ACA Bronze plan (unsubsidized)
+ACA_BRONZE_MONTHLY_PREMIUM_2026 = 1_000.0
+# Benchmark for subsidy = Second-Lowest-Cost Silver Plan (SLCSP) - for Clinton County NY
+ACA_SLCSP_MONTHLY_PREMIUM_2026 = 1_300.0
+
+ACA_APPLICABLE_PERCENTAGES_2026: tuple[tuple[float, float, float, float], ...] = (
+  (0.0, 1.33, 0.0210, 0.0210),
+  (1.33, 1.50, 0.0314, 0.0419),
+  (1.50, 2.00, 0.0419, 0.0660),
+  (2.00, 2.50, 0.0660, 0.0844),
+  (2.50, 3.00, 0.0844, 0.0996),
+  (3.00, 4.00, 0.0996, 0.0996),
+)
+
+
+class NYHealthPlan(StrEnum):
+  MEDICAID = "NY Medicaid"
+  ESSENTIAL_PLAN = "NY Essential Plan"
+  ACA_BRONZE = "ACA Bronze"
+
+
+@dataclass(frozen=True)
+class HealthInsuranceEstimate:
+  plan: NYHealthPlan
+  annual_premium: float
+  monthly_premium: float
+  annual_subsidy: float
+
 
 @dataclass(frozen=True)
 class FieldSpec:
@@ -73,8 +110,8 @@ class AnnualIncome:
   employment_income: Annotated[float, FieldSpec("Employment Income (W2)", 0.0, 500_000.0, step=1_000.0)]
   # Interest income
   taxable_interest: Annotated[float, FieldSpec("Taxable Interest", 0.0, 100_000.0, step=500.0)]
-  # Total dividend income (includes qualified)
-  ordinary_dividends: Annotated[float, FieldSpec("Ordinary Dividends (Total)", 0.0, 150_000.0, step=500.0)]
+  # Non-qualified dividend income only (excludes qualified dividends)
+  nonqualified_dividends: Annotated[float, FieldSpec("Non-Qualified Dividends", 0.0, 150_000.0, step=500.0)]
   # Qualified dividends (taxed at capital-gains tax rate)
   qualified_dividends: Annotated[float, FieldSpec("Qualified Dividends", 0.0, 150_000.0, step=500.0)]
 
@@ -99,6 +136,18 @@ class AnnualIncome:
     """Calculate 2026 New York State tax owing (single, no dependents, standard deduction)."""
     return calculate_new_york_tax(self, taxes)
 
+  def calculate_ny_health_insurance(
+    self,
+    bronze_monthly_premium: float = ACA_BRONZE_MONTHLY_PREMIUM_2026,
+    slcsp_monthly_premium: float = ACA_BRONZE_MONTHLY_PREMIUM_2026,
+  ) -> HealthInsuranceEstimate:
+    """Compute applicable NY health plan and after-subsidy premium based on AGI."""
+    return calculate_ny_health_insurance(
+      self.calculate_federal_tax().agi,
+      bronze_monthly_premium=bronze_monthly_premium,
+      slcsp_monthly_premium=slcsp_monthly_premium,
+    )
+
 
 @dataclass
 class AnnualTaxes:
@@ -110,6 +159,18 @@ class AnnualTaxes:
   federal_taxes: float
   # New York state tax
   new_york_taxes: float = 0.0
+
+  def calculate_ny_health_insurance(
+    self,
+    bronze_monthly_premium: float = ACA_BRONZE_MONTHLY_PREMIUM_2026,
+    slcsp_monthly_premium: float = ACA_BRONZE_MONTHLY_PREMIUM_2026,
+  ) -> HealthInsuranceEstimate:
+    """Compute applicable NY health plan and after-subsidy premium based on self.agi."""
+    return calculate_ny_health_insurance(
+      self.agi,
+      bronze_monthly_premium=bronze_monthly_premium,
+      slcsp_monthly_premium=slcsp_monthly_premium,
+    )
 
 
 def _taxable_social_security(non_ss_agi: float, ss_benefits: float) -> float:
@@ -175,14 +236,9 @@ def _preferential_gains_tax(
 
 
 def _compute_non_ss_agi(income: AnnualIncome) -> tuple[float, float, float, float]:
-  """Validate income and compute non-Social-Security AGI and investment components."""
-  if income.qualified_dividends > income.ordinary_dividends + 1e-6:
-    raise ValueError("qualified_dividends cannot exceed ordinary_dividends")
-
-  qualified_divs = min(
-    max(0.0, income.qualified_dividends),
-    max(0.0, income.ordinary_dividends),
-  )
+  """Compute non-Social-Security AGI and investment components."""
+  qualified_divs = max(0.0, income.qualified_dividends)
+  total_dividends = income.nonqualified_dividends + income.qualified_dividends
 
   # Capital gains/losses: up to $3,000 net capital loss deductible against ordinary income.
   if income.capital_gains_lt >= 0.0:
@@ -200,7 +256,7 @@ def _compute_non_ss_agi(income: AnnualIncome) -> tuple[float, float, float, floa
     magi_for_pal = (
       income.employment_income
       + income.taxable_interest
-      + income.ordinary_dividends
+      + total_dividends
       + income.traditional_ira_distributions
       + capital_gain_for_agi
     )
@@ -214,7 +270,7 @@ def _compute_non_ss_agi(income: AnnualIncome) -> tuple[float, float, float, floa
   non_ss_agi = (
     income.employment_income
     + income.taxable_interest
-    + income.ordinary_dividends
+    + total_dividends
     + income.traditional_ira_distributions
     + capital_gain_for_agi
     + taxable_rental
@@ -262,7 +318,8 @@ def calculate_federal_tax(income: AnnualIncome) -> AnnualTaxes:
   net_investment_income = max(
     0.0,
     income.taxable_interest
-    + income.ordinary_dividends
+    + income.nonqualified_dividends
+    + income.qualified_dividends
     + net_ltcg
     + taxable_rental,
   )
@@ -340,3 +397,69 @@ def calculate_new_york_tax(
   if taxes is not None:
     taxes.new_york_taxes = rounded_ny_tax
   return rounded_ny_tax
+
+
+def _aca_applicable_percentage_2026(fpl_ratio: float) -> float:
+  """Return 2026 IRC Sec. 36B applicable percentage per IRS Rev. Proc. 2025-25.
+  This is the percentage of your income you are expected to pay (contribution) to health insurance """
+  for low, high, start_pct, end_pct in ACA_APPLICABLE_PERCENTAGES_2026:
+    if fpl_ratio < high or (high == ACA_MAX_FPL_RATIO_2026 and fpl_ratio <= high):
+      if start_pct == end_pct:
+        return start_pct
+      frac = (fpl_ratio - low) / (high - low)
+      return start_pct + (end_pct - start_pct) * frac
+  return 1.0
+
+
+def calculate_ny_health_insurance(
+  agi: float,
+  bronze_monthly_premium: float = ACA_BRONZE_MONTHLY_PREMIUM_2026,
+  slcsp_monthly_premium: float = ACA_SLCSP_MONTHLY_PREMIUM_2026,
+) -> HealthInsuranceEstimate:
+  """Determine 2026 NY health insurance plan and after-subsidy premiums from AGI.
+
+  Assumptions (single household of 1 in NY, 2026):
+  - NY Medicaid: AGI <= $22,025 (138% of 2026 FPL $15,960), $0 premium.
+  - NY Essential Plan: $22,025 < AGI <= $31,920 (200% of 2026 FPL, eff. July 1, 2026), $0 premium.
+  - ACA Bronze: AGI > $31,920, default unsubsidized Bronze premium $1,000/month ($12,000/yr).
+  - ACA Premium Tax Credit (IRC Sec. 36B, Rev. Proc. 2025-25) uses 2025 FPL ($15,650)
+    with the 400% FPL ($62,600) subsidy cliff active in 2026.
+  """
+  effective_agi = max(0.0, agi)
+
+  if effective_agi <= NY_MEDICAID_MAX_AGI_2026:
+    return HealthInsuranceEstimate(
+      plan=NYHealthPlan.MEDICAID,
+      annual_premium=0.0,
+      monthly_premium=0.0,
+      annual_subsidy=0.0,
+    )
+
+  if effective_agi <= NY_ESSENTIAL_PLAN_MAX_AGI_2026:
+    return HealthInsuranceEstimate(
+      plan=NYHealthPlan.ESSENTIAL_PLAN,
+      annual_premium=0.0,
+      monthly_premium=0.0,
+      annual_subsidy=0.0,
+    )
+
+  bronze_annual = 12.0 * bronze_monthly_premium
+  slcsp_annual = 12.0 * slcsp_monthly_premium
+  fpl_ratio = effective_agi / ACA_FPL_2025_SINGLE
+
+  if fpl_ratio <= ACA_MAX_FPL_RATIO_2026:
+    applicable_pct = _aca_applicable_percentage_2026(fpl_ratio)
+    expected_contribution = effective_agi * applicable_pct
+    # Subsidy is based on second-lowest-cost Silver Plan benchmark.
+    annual_subsidy = max(0.0, slcsp_annual - expected_contribution)
+  else:
+    annual_subsidy = 0.0
+
+  annual_premium = round(max(0.0, bronze_annual - annual_subsidy), 2)
+  monthly_premium = round(annual_premium / 12.0, 2)
+  return HealthInsuranceEstimate(
+    plan=NYHealthPlan.ACA_BRONZE,
+    annual_premium=annual_premium,
+    monthly_premium=monthly_premium,
+    annual_subsidy=round(annual_subsidy, 2),
+  )
