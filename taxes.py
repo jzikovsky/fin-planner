@@ -104,30 +104,30 @@ class FieldSpec:
 @dataclass
 class AnnualIncome:
   # Applicable year
-  year: Annotated[int, FieldSpec("Tax Year", 2026, 2035, step=1, default=2026)]
+  year: Annotated[int, FieldSpec("Tax Year", 2026, 2035, step=1, default=2026)] = 2026
   # Age of the taxpayer at the end of the year
-  age: Annotated[int, FieldSpec("Age", 18, 100, step=1, default=40)]
+  age: Annotated[int, FieldSpec("Age", 18, 100, step=1, default=40)] = 40
   # Ordinary W2 income
-  employment_income: Annotated[float, FieldSpec("Employment Income (W2)", 0.0, 500_000.0, step=1_000.0)]
+  employment_income: Annotated[float, FieldSpec("Employment Income (W2)", 0.0, 500_000.0, step=1_000.0)] = 0
   # Interest income
-  taxable_interest: Annotated[float, FieldSpec("Taxable Interest", 0.0, 100_000.0, step=500.0)]
+  taxable_interest: Annotated[float, FieldSpec("Taxable Interest", 0.0, 100_000.0, step=500.0)] = 0
   # Non-qualified dividend income only (excludes qualified dividends)
-  nonqualified_dividends: Annotated[float, FieldSpec("Non-Qualified Dividends", 0.0, 150_000.0, step=500.0)]
+  nonqualified_dividends: Annotated[float, FieldSpec("Non-Qualified Dividends", 0.0, 150_000.0, step=500.0)] = 0
   # Qualified dividends (taxed at capital-gains tax rate)
-  qualified_dividends: Annotated[float, FieldSpec("Qualified Dividends", 0.0, 150_000.0, step=500.0)]
+  qualified_dividends: Annotated[float, FieldSpec("Qualified Dividends", 0.0, 150_000.0, step=500.0)] = 0
 
   # Taxable money taken out of Trad IRA
-  traditional_ira_distributions: Annotated[float, FieldSpec("Traditional IRA Distributions", 0.0, 300_000.0, step=1_000.0)]
+  traditional_ira_distributions: Annotated[float, FieldSpec("Traditional IRA Distributions", 0.0, 300_000.0, step=1_000.0)] = 0
   # Long-term capital gains. We ignore short-term gains
-  capital_gains_lt: Annotated[float, FieldSpec("Long-Term Capital Gains", 0.0, 200_000.0, step=1_000.0)]
+  capital_gains_lt: Annotated[float, FieldSpec("Long-Term Capital Gains", 0.0, 200_000.0, step=1_000.0)] = 0
 
   # Actual rental income minus same-year deductions (ongoing costs)
-  net_rental_income: Annotated[float, FieldSpec("Net Rental Income", 0.0, 150_000.0, step=500.0)]
+  net_rental_income: Annotated[float, FieldSpec("Net Rental Income", 0.0, 150_000.0, step=500.0)] = 0
   # For rental properly, amount of the depreciation of the building for this year (spread over 27.5 years)
-  rental_capital_depreciation: Annotated[float, FieldSpec("Rental Capital Depreciation", 0.0, 100_000.0, step=500.0)]
+  rental_capital_depreciation: Annotated[float, FieldSpec("Rental Capital Depreciation", 0.0, 100_000.0, step=500.0)] = 0
 
   # Retirement benefits received
-  social_security_benefits: Annotated[float, FieldSpec("Social Security Benefits", 0.0, 80_000.0, step=500.0)]
+  social_security_benefits: Annotated[float, FieldSpec("Social Security Benefits", 0.0, 80_000.0, step=500.0)] = 0
 
   def calculate_federal_tax(self) -> "AnnualTaxes":
     """Calculate 2026 federal tax owing (single, no dependents, standard deduction)."""
