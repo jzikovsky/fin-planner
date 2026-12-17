@@ -299,7 +299,7 @@ class TaxCalculatorApp:
 
     self._status_var.set("")
     self._agi_var.set(f"${taxes.agi:,.2f}")
-    self._taxable_var.set(f"${taxes.taxable_income:,.2f}")
+    self._taxable_var.set(f"${taxes.federal_taxable_income:,.2f}")
     self._fed_tax_var.set(f"${taxes.federal_taxes:,.2f}")
     self._ny_tax_var.set(f"${taxes.new_york_taxes:,.2f}")
     self._total_tax_var.set(f"${taxes.federal_taxes + taxes.new_york_taxes:,.2f}")

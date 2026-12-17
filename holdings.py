@@ -50,13 +50,16 @@ class Holdings:
     """Buy a new lot at the current price and date"""
     if (amount_to_buy < 0):
       raise ValueError("Amount to buy must be > 0")
+    if (amount_to_buy == 0):
+      return
     shares_to_buy = amount_to_buy / self.current_fund_price
     newLot = Lot(date_to_buy, shares_to_buy, self.current_fund_price)
     self.lots.append(newLot)
     print(f"Bought ${amount_to_buy:,.2f} in {newLot}")
 
-  def sell_target_capital_gains(self, target_gains, target_proceeds) -> tuple[float,float]:
-    """ Sell shares to a target capital gains amount """
+  def sell_target_capital_gains(self, target_gains) -> tuple[float,float]:
+    """ Sell shares to a target capital gains amount
+     Returns (total_gains, total_proceeds)"""
     # TODO: method for sorting
     total_gains = 0
     total_proceeds = 0

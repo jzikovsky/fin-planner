@@ -129,6 +129,12 @@ class AnnualIncome:
   # Retirement benefits received
   social_security_benefits: Annotated[float, FieldSpec("Social Security Benefits", 0.0, 80_000.0, step=500.0)] = 0
 
+  def calculate_all_taxes(self) -> "AnnualTaxes":
+    """Federal + NY Taxes"""
+    taxes = self.calculate_federal_tax()
+    calculate_new_york_tax(self, taxes)
+    return taxes
+
   def calculate_federal_tax(self) -> "AnnualTaxes":
     """Calculate 2026 federal tax owing (single, no dependents, standard deduction)."""
     return calculate_federal_tax(self)
@@ -155,8 +161,8 @@ class AnnualIncome:
 class AnnualTaxes:
   # Adjusted gross income
   agi: float
-  # Federal taxable income
-  taxable_income: float
+  # Federal taxable income (after deductions)
+  federal_taxable_income: float
   # Total federal taxes to pay
   federal_taxes: float
   # New York state tax
@@ -290,12 +296,12 @@ def calculate_federal_tax(income: AnnualIncome) -> AnnualTaxes:
   if income.age >= 65:
     deduction += ADDITIONAL_STANDARD_DEDUCTION_65_PLUS_2026_SINGLE
 
-  taxable_income = max(0.0, agi - deduction)
+  federal_taxable_income = max(0.0, agi - deduction)
 
   # Qualified Dividends and Capital Gain Tax Worksheet stacking.
   preferential_income = qualified_divs + net_ltcg
-  ordinary_taxable_income = max(0.0, taxable_income - preferential_income)
-  taxed_preferential = taxable_income - ordinary_taxable_income
+  ordinary_taxable_income = max(0.0, federal_taxable_income - preferential_income)
+  taxed_preferential = federal_taxable_income - ordinary_taxable_income
 
   ordinary_tax = _progressive_tax(ordinary_taxable_income, ORDINARY_BRACKETS_2026_SINGLE)
   ltcg_tax = _preferential_gains_tax(ordinary_taxable_income, taxed_preferential)
@@ -318,7 +324,7 @@ def calculate_federal_tax(income: AnnualIncome) -> AnnualTaxes:
   federal_taxes = round(ordinary_tax + ltcg_tax + niit + additional_medicare, 2)
   return AnnualTaxes(
     agi=round(agi, 2),
-    taxable_income=round(taxable_income, 2),
+    federal_taxable_income=round(federal_taxable_income, 2),
     federal_taxes=federal_taxes,
   )
 
