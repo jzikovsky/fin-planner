@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from enum import StrEnum
 from typing import Annotated
 
@@ -58,7 +58,7 @@ NY_ESSENTIAL_PLAN_MAX_AGI_2026 = 31_920.0  # 200% of $15,960
 
 # Federal Poverty Level for ACA:
 # 2026 ACA PTC uses 2025 HHS FPL ($15,650) per 26 CFR 1.36B-1(h) & IRS Rev. Proc. 2025-25
-ACA_FPL_2025_SINGLE = 15_650.0
+ACA_FPL_2026_SINGLE = 15_960.0
 # Subsidies abruptly end at this FPL multiple
 ACA_MAX_FPL_RATIO_2026 = 4.0  # 400% FPL cliff returned for 2026
 # Expected cost of an ACA Bronze plan (unsubsidized)
@@ -129,6 +129,10 @@ class AnnualIncome:
   # Retirement benefits received
   social_security_benefits: Annotated[float, FieldSpec("Social Security Benefits", 0.0, 80_000.0, step=500.0)] = 0
 
+  def __str__(self) -> str:
+    lines = [f"{f.name}: ${getattr(self, f.name):,.0f}" for f in fields(self)]
+    return "AnnualIncome(" + "; ".join(lines) + ")"
+
   def calculate_all_taxes(self) -> "AnnualTaxes":
     """Federal + NY Taxes"""
     taxes = self.calculate_federal_tax()
@@ -146,11 +150,11 @@ class AnnualIncome:
   def calculate_ny_health_insurance(
     self,
     bronze_monthly_premium: float = ACA_BRONZE_MONTHLY_PREMIUM_2026,
-    slcsp_monthly_premium: float = ACA_BRONZE_MONTHLY_PREMIUM_2026,
+    slcsp_monthly_premium: float = ACA_SLCSP_MONTHLY_PREMIUM_2026,
   ) -> HealthInsuranceEstimate:
-    """Compute applicable NY health plan and after-subsidy premium based on AGI."""
+    """Compute applicable NY health plan and after-subsidy premium based on ACA MAGI."""
     return calculate_ny_health_insurance(
-      self.calculate_federal_tax().agi,
+      self.calculate_federal_tax().aca_magi,
       self.age,
       bronze_monthly_premium=bronze_monthly_premium,
       slcsp_monthly_premium=slcsp_monthly_premium,
@@ -161,6 +165,8 @@ class AnnualIncome:
 class AnnualTaxes:
   # Adjusted gross income
   agi: float
+  # Modified AGI for purposes of ACA Subsidies (adds non-taxable SS, tax-exempt interest, foreign income)
+  aca_magi: float
   # Federal taxable income (after deductions)
   federal_taxable_income: float
   # Total federal taxes to pay
@@ -168,7 +174,9 @@ class AnnualTaxes:
   # New York state tax
   new_york_taxes: float = 0.0
 
-
+  def __str__(self) -> str:
+    lines = [f"{f.name}: ${getattr(self, f.name):,.0f}" for f in fields(self)]
+    return "AnnualTaxes(" + "; ".join(lines) + ")"
 
 
 def _taxable_social_security(non_ss_agi: float, ss_benefits: float) -> float:
@@ -251,6 +259,7 @@ def _compute_non_ss_agi(income: AnnualIncome) -> tuple[float, float, float, floa
   if raw_rental >= 0.0:
     taxable_rental = raw_rental
   else:
+    # PAL = Passive Activity Loss
     magi_for_pal = (
       income.employment_income
       + income.taxable_interest
@@ -281,8 +290,7 @@ def calculate_federal_tax(income: AnnualIncome) -> AnnualTaxes:
 
   Assumptions:
   - Single filing status, no dependents, not blind.
-  - Standard deduction (plus age 65+ additional standard deduction and the
-    OBBBA enhanced senior deduction, phased out by MAGI).
+  - Standard deduction (plus age 65+ additional standard deduction).
   - 2026 IRS tax year rates (Rev. Proc. 2025-32).
   - Ignores Alternative Minimum Tax (AMT) and tax credits (e.g., EIC).
   - Includes Net Investment Income Tax (3.8%) and Additional Medicare Tax (0.9%).
@@ -290,8 +298,10 @@ def calculate_federal_tax(income: AnnualIncome) -> AnnualTaxes:
   non_ss_agi, qualified_divs, net_ltcg, taxable_rental = _compute_non_ss_agi(income)
   taxable_ss = _taxable_social_security(non_ss_agi, income.social_security_benefits)
   agi = non_ss_agi + taxable_ss
+  non_taxable_ss = max(0.0, income.social_security_benefits) - taxable_ss
+  magi_for_aca = agi + non_taxable_ss
 
-  # 2026 standard deduction + OBBBA enhanced senior deduction (if age >= 65).
+  # 2026 standard deduction + age 65+ additional standard deduction.
   deduction = STANDARD_DEDUCTION_2026_SINGLE
   if income.age >= 65:
     deduction += ADDITIONAL_STANDARD_DEDUCTION_65_PLUS_2026_SINGLE
@@ -324,6 +334,7 @@ def calculate_federal_tax(income: AnnualIncome) -> AnnualTaxes:
   federal_taxes = round(ordinary_tax + ltcg_tax + niit + additional_medicare, 2)
   return AnnualTaxes(
     agi=round(agi, 2),
+    aca_magi=round(magi_for_aca, 2),
     federal_taxable_income=round(federal_taxable_income, 2),
     federal_taxes=federal_taxes,
   )
@@ -446,35 +457,33 @@ def estimate_monthly_medicare_premiums(magi: float) -> dict:
 
 
 def calculate_ny_health_insurance(
-  agi: float,
+  magi_for_aca: float,
   age: int,
   bronze_monthly_premium: float = ACA_BRONZE_MONTHLY_PREMIUM_2026,
   slcsp_monthly_premium: float = ACA_SLCSP_MONTHLY_PREMIUM_2026,
 ) -> HealthInsuranceEstimate:
-  """Determine 2026 NY health insurance plan and after-subsidy premiums from AGI.
+  """Determine 2026 NY health insurance plan and after-subsidy premiums from ACA MAGI.
 
   Assumptions (single household of 1 in NY, 2026):
-  - NY Medicaid: AGI <= $22,025 (138% of 2026 FPL $15,960), $0 premium.
-  - NY Essential Plan: $22,025 < AGI <= $31,920 (200% of 2026 FPL, eff. July 1, 2026), $0 premium.
-  - ACA Bronze: AGI > $31,920, default unsubsidized Bronze premium $1,000/month ($12,000/yr).
+  - Medicare (age >= 65): Parts A, B, D, and Medigap High-Deductible Plan G.
+  - NY Medicaid: ACA MAGI <= $22,025 (138% of 2026 FPL $15,960), $0 premium.
+  - NY Essential Plan: $22,025 < ACA MAGI <= $31,920 (200% of 2026 FPL, eff. July 1, 2026), $0 premium.
+  - ACA Bronze: ACA MAGI > $31,920, default unsubsidized Bronze premium $1,000/month ($12,000/yr).
   - ACA Premium Tax Credit (IRC Sec. 36B, Rev. Proc. 2025-25) uses 2025 FPL ($15,650)
     with the 400% FPL ($62,600) subsidy cliff active in 2026.
   """
-
-  # NOTE: the ACA MAGI actually adds back untaxed Social Security benefits - we assume this to be zero (no SS before Medicare kicks in)
-  aca_magi = max(0.0, agi)
+  aca_magi = max(0.0, magi_for_aca)
 
   # Force Medicare at 65 - ACA is not allowed anyway
-  if (age >= 65):
+  if age >= 65:
     medicare = estimate_monthly_medicare_premiums(aca_magi)
     medicare_cost = medicare["total_annual"]
     return HealthInsuranceEstimate(
-        plan=NYHealthPlan.MEDICARE,
-        annual_premium=medicare_cost,
-        monthly_premium=medicare_cost/12,
-        annual_subsidy=0.0,
+      plan=NYHealthPlan.MEDICARE,
+      annual_premium=medicare_cost,
+      monthly_premium=medicare_cost / 12,
+      annual_subsidy=0.0,
     )
-
 
   if aca_magi <= NY_MEDICAID_MAX_AGI_2026:
     # Medicaid has no premiums
@@ -495,7 +504,7 @@ def calculate_ny_health_insurance(
 
   bronze_annual = 12.0 * bronze_monthly_premium
   slcsp_annual = 12.0 * slcsp_monthly_premium
-  fpl_ratio = aca_magi / ACA_FPL_2025_SINGLE
+  fpl_ratio = aca_magi / ACA_FPL_2026_SINGLE
 
   if fpl_ratio <= ACA_MAX_FPL_RATIO_2026:
     applicable_pct = _aca_applicable_percentage_2026(fpl_ratio)

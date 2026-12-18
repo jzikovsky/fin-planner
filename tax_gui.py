@@ -131,6 +131,7 @@ class TaxCalculatorApp:
     result_frame.columnconfigure(1, weight=1)
 
     self._agi_var = tk.StringVar()
+    self._aca_magi_var = tk.StringVar()
     self._taxable_var = tk.StringVar()
     self._fed_tax_var = tk.StringVar()
     self._ny_tax_var = tk.StringVar()
@@ -142,6 +143,7 @@ class TaxCalculatorApp:
 
     summary_rows = [
       ("Adjusted Gross Income (AGI):", self._agi_var, False),
+      ("ACA MAGI:", self._aca_magi_var, False),
       ("Federal Taxable Income:", self._taxable_var, False),
       ("Federal Tax Owing:", self._fed_tax_var, True),
       ("New York State Tax Owing:", self._ny_tax_var, True),
@@ -299,6 +301,7 @@ class TaxCalculatorApp:
 
     self._status_var.set("")
     self._agi_var.set(f"${taxes.agi:,.2f}")
+    self._aca_magi_var.set(f"${taxes.aca_magi:,.2f}")
     self._taxable_var.set(f"${taxes.federal_taxable_income:,.2f}")
     self._fed_tax_var.set(f"${taxes.federal_taxes:,.2f}")
     self._ny_tax_var.set(f"${taxes.new_york_taxes:,.2f}")

@@ -1,9 +1,11 @@
+import sys
+import math
 from dataclasses import dataclass, field, fields
 from datetime import date
 from dateutil.relativedelta import relativedelta
 
-from holdings import Holdings, HoldingsCsvLoader
-from taxes import AnnualIncome, AnnualTaxes
+from holdings import Holdings, HoldingsCsvLoader, BaseHoldings
+from taxes import AnnualIncome, AnnualTaxes, HealthInsuranceEstimate
 
 """Parameters for computing returns and choosing actions"""
 @dataclass
@@ -24,9 +26,15 @@ class Parameters:
   # Overall compounded annual yield % for investments in Trad IRA / 401k. Adjusted for inflation
   ira_annual_yield: float = 0.07
 
+  # --- Retirement choices ---
+  # Estimate from the SSA as to your retirement benefits obtained if taking retirement at 67 (full retirement age). Actual benefits will vary with retirement age
+  ss_estimated_fra_benefits: float = 3000.0
+  # Age at which to start claiming retirement benefits (will ignore monthly differences for now)
+  ss_claiming_age: int = 62
+
   # --- Spending Algorithm ---
-  # AGI target that still allows 0-premium ACA bronze plan
-  target_agi: float = 43_000.0
+  # ACA MAGI target that still allows 0-premium ACA bronze plan
+  target_aca_magi: float = 43_000.0
   # Dollars to take out of ROTH IRA (non-penalty distrib only) and spend
   annual_roth_spent: float = 2_000.0
   # Dollars to take out of savings and spend
@@ -40,6 +48,19 @@ class Parameters:
   annual_spending_target: float = 50_000.0
 
 
+@dataclass
+class AssetsByTaxable:
+  """Return"""
+  # Assets that can be withdrawn with no tax (e.g. savings, Roth)
+  tax_free : float = 0
+  # Assets subject to capital gains (taxable brokerage gains, dividends, 2nd house appreciation)
+  capital_gains: float = 0
+  # Assets subject to ordinary income tax on withdrawl (Tradition IRA, 401k)
+  ordinary_income: float = 0
+
+  def __str__(self) -> str:
+    lines = [f"{f.name}: ${getattr(self, f.name):,.0f}" for f in fields(self)]
+    return "AssetsByTaxable(" + "; ".join(lines) + ")"
 
 @dataclass
 class Assets:
@@ -53,7 +74,7 @@ class Assets:
   # Dollar amount in Traditional IRA / rolled over from 401k (tax-free until withdrawal)
   traditional_ira_funds: float= 0
   # List of share holdings in the brokerage fund
-  brokerage_holdings: Holdings = field(default_factory=Holdings)
+  brokerage_holdings: BaseHoldings = field(default_factory=BaseHoldings)
 
   def brokerage_funds(self):
     """Dollar value of the assets in the taxable brokerage account"""
@@ -62,9 +83,21 @@ class Assets:
   def roth_ira_total(self):
     return self.roth_ira_gains + self.roth_ira_original_contribution
 
+  def get_assets_taxable(self):
+    taxable = AssetsByTaxable()
+    taxable.tax_free += self.savings_funds
+    taxable.tax_free += self.roth_ira_original_contribution
+    taxable.tax_free += self.roth_ira_gains
+    taxable.tax_free += self.brokerage_holdings.total_cost_basis()
+    taxable.capital_gains  += (self.brokerage_holdings.total_value() - self.brokerage_holdings.total_cost_basis())
+    taxable.ordinary_income += self.traditional_ira_funds
+    return taxable
+
   def __str__(self) -> str:
     lines = [f"{f.name}: ${getattr(self, f.name):,.0f}" for f in fields(self) if f.name != "brokerage_holdings"]
     return "Assets(" + "; ".join(lines) + f"; brokerage_holdings: ${self.brokerage_funds():,.0f})"
+
+
 
 
 @dataclass
@@ -73,6 +106,7 @@ class AnnualCashFlow:
       Positive for incoming, negative for outgoing.
       Does not include assets growing in value if not realized
   """
+  social_security: float = 0
   savings_interest: float = 0
   savings_principal: float = 0
   roth_withdrawal: float = 0
@@ -80,6 +114,8 @@ class AnnualCashFlow:
   brokerage_principal: float = 0
   trad_ira_withdrawal: float = 0
   taxes: float = 0
+  # premiums for health insurance (will be negative)
+  health_insurance: float = 0
   # General spending, not included in other categories
   general_spending: float = 0
 
@@ -88,6 +124,78 @@ class AnnualCashFlow:
   def __str__(self) -> str:
      lines = [f"{f.name}: ${getattr(self, f.name):,.0f}" for f in fields(self)]
      return "AnnualCashFlow(" + "; ".join(lines) + ")"
+
+
+
+def estimate_ss_benefit(fra_benefit: float, retirement_age: float, fra: float = 67.0) -> float:
+  """
+  Estimate monthly U.S. Social Security retirement benefit given an FRA (67) benefit.
+
+  Rules used (born 1960 or later, FRA = 67):
+  - Earliest claiming age: 62 (capped at 62 if below? Raises ValueError here).
+  - Early retirement reduction: 5/9 of 1% per month for first 36 months before FRA,
+    plus 5/12 of 1% per month beyond 36 months.
+  - Delayed retirement credits: 2/3 of 1% per month (8%/year) past FRA, capped at age 70.
+  """
+  if fra_benefit < 0:
+    raise ValueError("fra_benefit must be non-negative")
+  if retirement_age < 62.0:
+    raise ValueError("retirement_age must be at least 62.0")
+
+  effective_age = min(retirement_age, 70.0)
+  months_diff = round((effective_age - fra) * 12)
+
+  if months_diff == 0:
+    multiplier = 1.0
+  elif months_diff < 0:
+    early_months = abs(months_diff)
+    first_36 = min(early_months, 36)
+    extra_months = max(0, early_months - 36)
+    reduction = first_36 * (5 / 9 / 100) + extra_months * (5 / 12 / 100)
+    multiplier = 1.0 - reduction
+  else:
+    credit = months_diff * (2 / 3 / 100)
+    multiplier = 1.0 + credit
+
+  return round(fra_benefit * multiplier, 2)
+
+def calculate_fra_benefit(
+    indexed_earnings: list[float],
+    bend_points: tuple[float, float] = (1340.0, 8077.0),
+) -> float:
+  """
+  Calculates your monthly Social Security benefit at Full Retirement Age (PIA).
+
+  Args:
+      indexed_earnings: List of annual covered earnings (already wage-indexed and
+                        capped at each year's Social Security taxable maximum).
+      bend_points: PIA bend points for the year you turn 62 (2027 defaults: $1,340 and $8,077).
+
+  Returns:
+      Estimated monthly FRA benefit (rounded down to the nearest dime, per SSA rules).
+  """
+  # 1. Take the top 35 years (padding with $0 if fewer than 35 years)
+  top_35 = sorted(indexed_earnings, reverse=True)[:35]
+  top_35.extend([0.0] * (35 - len(top_35)))
+  # 2. Calculate Average Indexed Monthly Earnings (AIME), rounded down to whole dollar
+  aime = math.floor(sum(top_35) / 420.0)
+  # 3. Apply the 90% / 32% / 15% bend-point formula
+  bp1, bp2 = bend_points
+  if aime <= bp1:
+    pia = 0.90 * aime
+  elif aime <= bp2:
+    pia = (0.90 * bp1) + 0.32 * (aime - bp1)
+  else:
+    pia = (0.90 * bp1) + (0.32 * (bp2 - bp1)) + 0.15 * (aime - bp2)
+  # 4. SSA rounds PIA down to the next lower dime ($0.10)
+  return math.floor(pia * 10) / 10.0
+
+  # --- Example Usage ---
+  # 30 years of indexed earnings at $80,000/yr (5 zero years automatically padded)
+  # earnings = [128750,125777,121956,147829,184400,183248,179357,177353,184019,179258,178839,180206,171620,167750,175057,175730,176100]
+  # earnings += [176100]*5
+  # print(f"Estimated Monthly FRA Benefit: ${calculate_fra_benefit(earnings):.2f}")
+
 
 
 # ====================================================================================
@@ -102,6 +210,16 @@ def process_year(year:int, age:int, params:Parameters, assets:Assets):
   # Income earned for tax purposes
   annual_income = AnnualIncome(year, age)
   purchase_date = date(year, 1, 1)
+
+  # --- Social Security Retirement---
+  if (age >= params.ss_claiming_age):
+    annual_ss = 12 * estimate_ss_benefit(params.ss_estimated_fra_benefits, params.ss_claiming_age)
+    cashflow.social_security = annual_ss
+    annual_income.social_security_benefits = annual_ss
+    print(f"Claiming ${annual_ss:,.0f} Social Security")
+  else:
+    cashflow.social_security = 0
+    annual_income.social_security_benefits = 0
 
   # --- Taxable Savings Funds ----
   interest_earned = assets.savings_funds * params.savings_interest_rate_nominal
@@ -155,24 +273,39 @@ def process_year(year:int, age:int, params:Parameters, assets:Assets):
   assets.brokerage_holdings.buy_amount(purchase_date, dividends_to_reinvest)
   cashflow.dividends += (dividends_earned * (1 - params.dividend_reinvestment))
   # Now increase the price for next year (asset growth)
-  assets.brokerage_holdings.current_fund_price *= (1 + params.brokerage_asset_increase - params.inflation)
+  assets.brokerage_holdings.appreciate_for_asset_growth(params.brokerage_asset_increase)
+  # And adjust for inflation
+  assets.brokerage_holdings.depreciate_for_inflation(params.inflation)
+  print(f"Brokerage funds after dividends, gains, inflation: {assets.brokerage_holdings}")
 
   taxes = annual_income.calculate_all_taxes()
   print(annual_income)
   print(f"Taxes before selling brokerage funds: {taxes}")
   print(cashflow)
-  # This is how much we need to earn to hit target AGI
-  agi_shortfall = params.target_agi - taxes.agi
-  print(f"Need to increase AGI by ${agi_shortfall:,.0f} to reach target AGI of ${params.target_agi:,.0f} ")
-  # Now sell enough from taxable brokerage to reach target AGI
-  (sale_cap_gains, sale_proceeds) = assets.brokerage_holdings.sell_target_capital_gains(agi_shortfall)
-  annual_income.capital_gains_lt = sale_cap_gains
-  cashflow.brokerage_principal += sale_proceeds
+
+  # This is how much we need to earn to hit target ACA_MAGI
+  if (age < 65):
+    agi_shortfall = params.target_aca_magi - taxes.aca_magi
+    print(f"Need to increase ACA MAGI by ${agi_shortfall:,.0f} to reach target AGI of ${params.target_aca_magi:,.0f} ")
+    # Now sell enough from taxable brokerage to reach target AGI
+    (sale_cap_gains, sale_proceeds) = assets.brokerage_holdings.sell_target_capital_gains(agi_shortfall)
+    annual_income.capital_gains_lt = sale_cap_gains
+    cashflow.brokerage_principal += sale_proceeds
+
+  else:
+    print(f"Reached Medicare age")
+    # TODO! Alternative spending shortfall method
 
   # At this point, cashflows are determined. Compute and pay taxes
   taxes = annual_income.calculate_all_taxes()
   print(f"Taxes with capital gains: {taxes}")
   cashflow.taxes -= (taxes.federal_taxes + taxes.new_york_taxes)
+
+  # Medical Insurance Costs
+  health_insurance_estimate : HealthInsuranceEstimate = annual_income.calculate_ny_health_insurance()
+  cashflow.health_insurance -= health_insurance_estimate.annual_premium
+  print(f"Health Insurnace: {health_insurance_estimate}")
+
   cashflow.general_spending -= params.annual_spending_target
   print(f"Target general spending: ${params.annual_spending_target}. Net Cashflow: ${cashflow.total():,.0f}")
 
@@ -188,6 +321,7 @@ def process_year(year:int, age:int, params:Parameters, assets:Assets):
 
   print(f"Final Net Cashflow ${cashflow.total():,.0f}. {cashflow}")
   print(f"Final Assets: {assets}")
+  print(f"Final Assets Taxable State: {assets.get_assets_taxable()}")
   if (abs(cashflow.total()) > 1):
     raise ValueError("End of year cashflow is non-zero, indicating coding error!")
 
@@ -195,13 +329,17 @@ def process_year(year:int, age:int, params:Parameters, assets:Assets):
 
 
 if __name__ == '__main__':
-  holdings = HoldingsCsvLoader.load_from_file("Normalized_Holdings_2026-12-11.csv")
-  holdings.current_fund_price = 100.0
-  print(holdings)
+
+  #holdings = HoldingsCsvLoader.load_from_file("Normalized_Holdings_2026-12-11.csv")
+  #holdings._current_fund_price = 100.0
+  #print(holdings)
+  holdings = BaseHoldings(cost_basis=450_000, unrealized_gains=260_000)
 
   params = Parameters()
   params.annual_roth_spent = 000
   params.annual_savings_spent = 000
+  params.annual_spending_target = 60_000
+  params.ss_claiming_age = 70
 
   assets = Assets()
   assets.savings_funds = 200_000
@@ -212,7 +350,7 @@ if __name__ == '__main__':
 
   year = 2026
   age = 46
-  for i in range(5):
+  for i in range(2):
     year += 1
     age +=1
     process_year(year, age, params, assets)

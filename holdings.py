@@ -25,15 +25,81 @@ class Lot:
       f"{self.date_acquired}: {self.shares:.4f} shares @ ${self.price_paid_per_share:.2f}"
     )
 
+@dataclass()
+class BaseHoldings:
+  """
+   Basic simplified holdings / taxable funds container.
+   Does not track individual lots.
+   Uses average cost selling method.
+  """
+
+  # Amount paid in dollars (inflation-adjusted)
+  cost_basis: float= 0
+
+  # Amount not yet taxed in capital gains.
+  unrealized_gains: float= 0
+
+  def total_cost_basis(self) -> float:
+    """Total dollar amount paid for all holdings"""
+    return self.cost_basis
+
+  def total_value(self) -> float:
+    """Total holdings value at current price"""
+    return self.cost_basis + self.unrealized_gains
+
+  def __str__(self) -> str:
+    return f"Holdings(Total Value=${self.total_value():,.0f}; Cost Basis=${self.total_cost_basis():,.0f}"
+
+  def appreciate_for_asset_growth(self, appreciation_fraction):
+    """Make the assets appreciate by the given percentage (e.g. 0.05 for 5% asset growth)"""
+    self.unrealized_gains += (self.total_value() * appreciation_fraction)
+
+  def depreciate_for_inflation(self, inflation_fraction):
+    """Reduce the value of the assets to account for inflation"""
+    self.cost_basis /= (1 + inflation_fraction)
+    self.unrealized_gains /= (1 + inflation_fraction)
+
+  def buy_amount(self, purchase_date, amount):
+    """Purchase new shares"""
+    if (amount > 0):
+      print(f"Purchasing ${amount:,.0f}. Assets after: {self}")
+      self.cost_basis += amount
+    # No gains yet, so unrealized_gains is unchanged
+
+  def sell_target_capital_gains(self, target_gains) -> tuple[float,float]:
+    """
+     Sell assets so as to produce the given capital gains (if possible).
+     Uses an average cost approximation
+    """
+    if self.total_value() < 0.01:
+      return (0, 0)
+    # Each dollar of current value cost this many dollars
+    average_cost_fraction = self.cost_basis / (self.unrealized_gains + self.cost_basis)
+    # Amount we can actually do
+    total_gains = min(self.cost_basis, target_gains)
+    # To reach target gains, would need to sell this much
+    total_proceeds = total_gains / average_cost_fraction
+    print(f"Sold ${total_proceeds:,.0f} with capital gains of ${total_gains:,.0f}")
+    return (total_gains, total_proceeds)
+
+
+
 
 @dataclass
-class Holdings:
+class Holdings(BaseHoldings):
   """Holdings of multiple lots of the same fund"""
   # List of share holdings in the brokerage fund
   lots: list[Lot] = field(default_factory=list)
-
   # Current share price of the single fund.
-  current_fund_price: float = 100.0
+  _current_fund_price: float = 100.0
+
+  def appreciate_for_asset_growth(self, appreciation_fraction):
+    """Make the assets appreciate by the given percentage (e.g. 0.05 for 5% asset growth)"""
+    self._current_fund_price *= (1 + appreciation_fraction)
+
+  def depreciate_for_inflation(self, inflation_fraction):
+    """Reduce the value of the assets to account for inflation"""
+    self._current_fund_price /= (1 + inflation_fraction)
 
   def total_cost_basis(self) -> float:
     """Total dollar amount paid for all holdings"""
@@ -41,7 +107,7 @@ class Holdings:
 
   def total_value(self) -> float:
     """Total holdings value at current price"""
-    return sum(lot.shares * self.current_fund_price for lot in self.lots)
+    return sum(lot.shares * self._current_fund_price for lot in self.lots)
 
   def __str__(self) -> str:
     return f"Holdings ({len(self.lots)} lots, Total Value: ${self.total_value():,.2f}, Total Cost: ${self.total_cost_basis():,.2f}):"
@@ -52,8 +118,8 @@ class Holdings:
       raise ValueError("Amount to buy must be > 0")
     if (amount_to_buy == 0):
       return
-    shares_to_buy = amount_to_buy / self.current_fund_price
-    newLot = Lot(date_to_buy, shares_to_buy, self.current_fund_price)
+    shares_to_buy = amount_to_buy / self._current_fund_price
+    newLot = Lot(date_to_buy, shares_to_buy, self._current_fund_price)
     self.lots.append(newLot)
     print(f"Bought ${amount_to_buy:,.2f} in {newLot}")
 
@@ -76,15 +142,15 @@ class Holdings:
         continue
 
       # Try selling the lot
-      potential_proceeds = lot.shares * self.current_fund_price
+      potential_proceeds = lot.shares * self._current_fund_price
       potential_gains = potential_proceeds - (lot.shares * lot.price_paid_per_share)
       if (total_gains + potential_gains > target_gains):
         # Partial sale of the last lot
-        shares_to_sell = (target_gains - total_gains) / (self.current_fund_price - lot.price_paid_per_share)
+        shares_to_sell = (target_gains - total_gains) / (self._current_fund_price - lot.price_paid_per_share)
         partial_lot = copy.copy(lot)
         partial_lot.shares -= shares_to_sell
-        total_proceeds += shares_to_sell * self.current_fund_price
-        total_gains += shares_to_sell * (self.current_fund_price - lot.price_paid_per_share)
+        total_proceeds += shares_to_sell * self._current_fund_price
+        total_gains += shares_to_sell * (self._current_fund_price - lot.price_paid_per_share)
         sold_lots += 0.5
         sold_shares += shares_to_sell
         final_lots.append(partial_lot)
@@ -96,7 +162,7 @@ class Holdings:
         sold_lots += 1
         sold_shares += lot.shares
         #print(f"  Selling lot {lot}. Gains {total_gains}")
-    print(f"Sold {sold_shares} shares at ${self.current_fund_price:,.2f} in {sold_lots} lots for proceeds of ${total_proceeds:,.2f} and capital gains of ${total_gains:,.2f}")
+    print(f"Sold {sold_shares} shares at ${self._current_fund_price:,.2f} in {sold_lots} lots for proceeds of ${total_proceeds:,.2f} and capital gains of ${total_gains:,.2f}")
     # Finally, replace the list
     self.lots = final_lots
     return (total_gains, total_proceeds)
