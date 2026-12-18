@@ -1,55 +1,55 @@
-import sys
 import math
 from dataclasses import dataclass, field, fields
 from datetime import date
+from typing import Annotated
 from dateutil.relativedelta import relativedelta
 
 from holdings import Holdings, HoldingsCsvLoader, BaseHoldings
-from taxes import AnnualIncome, AnnualTaxes, HealthInsuranceEstimate
+from taxes import AnnualIncome, AnnualTaxes, FieldSpec, HealthInsuranceEstimate
 
 """Parameters for computing returns and choosing actions"""
 @dataclass
 class Parameters:
   # -- Financial Params ---
   # Assumed overall inflation multiplier (reduces yields).
-  inflation: float = 0.02
-  inflation_multiplier: float = 1.02
+  inflation: Annotated[float, FieldSpec("Inflation Rate", 0.0, 0.10, step=0.005, default=0.02)] = 0.02
+  inflation_multiplier: Annotated[float, FieldSpec("Inflation Multiplier", 1.0, 1.10, step=0.005, default=1.02)] = 1.02
 
   # Assumed savings interest rate, nominal (not inflation-adjusted)
-  savings_interest_rate_nominal: float = 0.035
+  savings_interest_rate_nominal: Annotated[float, FieldSpec("Savings Interest Rate (Nominal)", 0.0, 0.10, step=0.0025, default=0.035)] = 0.035
   # Estimated dividend yield from brokerage funds
-  brokerage_dividend_yield: float = 0.02
+  brokerage_dividend_yield: Annotated[float, FieldSpec("Brokerage Dividend Yield", 0.0, 0.08, step=0.0025, default=0.02)] = 0.02
   # 80% of the brokerage dividends are considered Qualified (taxed like capital gains)
-  brokerage_dividend_qualified_portion: float = 0.8
+  brokerage_dividend_qualified_portion: Annotated[float, FieldSpec("Qualified Dividend Portion", 0.0, 1.0, step=0.05, default=0.8)] = 0.8
   # Estimated annual asset price increase (not including Dividends) = capital gains. Not inflation adjusted
-  brokerage_asset_increase: float = 0.05
+  brokerage_asset_increase: Annotated[float, FieldSpec("Brokerage Asset Growth", 0.0, 0.15, step=0.005, default=0.05)] = 0.05
   # Overall compounded annual yield % for investments in Trad IRA / 401k. Adjusted for inflation
-  ira_annual_yield: float = 0.07
+  ira_annual_yield: Annotated[float, FieldSpec("IRA Annual Yield (Real)", 0.0, 0.15, step=0.005, default=0.07)] = 0.07
 
   # --- Retirement choices ---
   # Estimate from the SSA as to your retirement benefits obtained if taking retirement at 67 (full retirement age). Actual benefits will vary with retirement age
-  ss_estimated_fra_benefits: float = 3000.0
+  ss_estimated_fra_benefits: Annotated[float, FieldSpec("SS Monthly FRA Benefit", 0.0, 6_000.0, step=100.0, default=3_000.0)] = 3000.0
   # Age at which to start claiming retirement benefits (will ignore monthly differences for now)
-  ss_claiming_age: int = 62
+  ss_claiming_age: Annotated[int, FieldSpec("SS Claiming Age", 62, 70, step=1, default=62)] = 62
 
   # --- Spending Algorithm ---
   # Target amount to be spent annually (after tax) - general spending, not counting medical or taxes
-  general_spending_target: float = 50_000.0
+  general_spending_target: Annotated[float, FieldSpec("General Spending Target", 0.0, 150_000.0, step=1_000.0, default=50_000.0)] = 50_000.0
   # - Fixed spending amounts
   # Dollars to take out of ROTH IRA (non-penalty distrib only) and spend
-  annual_roth_spent: float = 2_000.0
+  annual_roth_spent: Annotated[float, FieldSpec("Annual Roth Spent", 0.0, 50_000.0, step=500.0, default=2_000.0)] = 2_000.0
   # Dollars to take out of savings and spend
-  annual_savings_spent: float = 1_000.0
+  annual_savings_spent: Annotated[float, FieldSpec("Annual Savings Spent", 0.0, 50_000.0, step=500.0, default=1_000.0)] = 1_000.0
   # - Fund handling logic-
   # Fraction of savings interest income to be returned to savings. 0 = spend all of it.
-  savings_interest_reinvestment: float = 1.0
+  savings_interest_reinvestment: Annotated[float, FieldSpec("Savings Interest Reinvested", 0.0, 1.0, step=0.05, default=1.0)] = 1.0
   # Fraction of dividends auto-reinvested. 0 = spend all of it
-  dividend_reinvestment: float = 0.0
+  dividend_reinvestment: Annotated[float, FieldSpec("Dividends Reinvested", 0.0, 1.0, step=0.05, default=0.0)] = 0.0
   # Amount below which savings cannot be withdrawn anymore
-  savings_minimum_amount: float = 50_000
+  savings_minimum_amount: Annotated[float, FieldSpec("Savings Minimum Amount", 0.0, 200_000.0, step=5_000.0, default=50_000.0)] = 50_000
   # - Brokerage Selling Logic -
   # ACA MAGI target that still allows 0-premium ACA bronze plan
-  target_aca_magi: float = 43_000.0
+  target_aca_magi: Annotated[float, FieldSpec("Target ACA MAGI", 0.0, 150_000.0, step=1_000.0, default=43_000.0)] = 43_000.0
 
 
 @dataclass
@@ -210,7 +210,7 @@ def process_year(year:int, age:int, params:Parameters, assets:Assets):
   """Advance the clock by one year.
    - Withdraw funds as described by parameters.
    - Calculate investment earnings 
-   """
+  """
   print(f"===== Starting year {year}, age {age} =====")
   # Actual amount spent on things
   cashflow = AnnualCashFlow()
@@ -328,7 +328,7 @@ def process_year(year:int, age:int, params:Parameters, assets:Assets):
     cashflow.savings_principal += savings_withdrawn
     if (savings_withdrawn < -extra_money):
       print(f"ERROR! RAN OUT OF MONEY!!!")
-      sys.exit(-1)
+      raise ValueError(f"Ran out of money in year {year} (age {age})!")
   else:
     # Have some extra proceeds, put it back into brokerage funds
     assets.brokerage_holdings.buy_amount(purchase_date, extra_money)
@@ -341,7 +341,7 @@ def process_year(year:int, age:int, params:Parameters, assets:Assets):
     raise ValueError("End of year cashflow is non-zero, indicating coding error!")
 
 
-def run_to_age(target_age: int):
+def run_to_age(params : Parameters, assets: Assets, target_age: int):
   """Run the retirement simulation to the given age, with the starting assets"""
   year = 2026
   age = 46
@@ -374,7 +374,7 @@ if __name__ == '__main__':
   assets.roth_ira_gains = 100_000
   assets.traditional_ira_funds = 0
 
-  run_to_age(65)
+  run_to_age(params, assets, 65)
 
 
   # target_proceeds = 50_000
@@ -388,4 +388,3 @@ if __name__ == '__main__':
   #   # Go to next year, funds gain value
   #   current_date = current_date + relativedelta(years=1)
   #   holdings.current_fund_price = holdings.current_fund_price * 1.05
-
