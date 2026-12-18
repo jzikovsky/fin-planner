@@ -59,11 +59,11 @@ class BaseHoldings:
     self.cost_basis /= (1 + inflation_fraction)
     self.unrealized_gains /= (1 + inflation_fraction)
 
-  def buy_amount(self, purchase_date, amount):
+  def buy_amount(self, purchase_date, amount: float):
     """Purchase new shares"""
     if (amount > 0):
-      print(f"Purchasing ${amount:,.0f}. Assets after: {self}")
       self.cost_basis += amount
+      print(f"Bought ${amount:,.0f} of funds. Assets after: {self}")
     # No gains yet, so unrealized_gains is unchanged
 
   def sell_target_capital_gains(self, target_gains) -> tuple[float,float]:

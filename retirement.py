@@ -33,19 +33,23 @@ class Parameters:
   ss_claiming_age: int = 62
 
   # --- Spending Algorithm ---
-  # ACA MAGI target that still allows 0-premium ACA bronze plan
-  target_aca_magi: float = 43_000.0
+  # Target amount to be spent annually (after tax) - general spending, not counting medical or taxes
+  general_spending_target: float = 50_000.0
+  # - Fixed spending amounts
   # Dollars to take out of ROTH IRA (non-penalty distrib only) and spend
   annual_roth_spent: float = 2_000.0
   # Dollars to take out of savings and spend
   annual_savings_spent: float = 1_000.0
+  # - Fund handling logic-
   # Fraction of savings interest income to be returned to savings. 0 = spend all of it.
   savings_interest_reinvestment: float = 1.0
   # Fraction of dividends auto-reinvested. 0 = spend all of it
   dividend_reinvestment: float = 0.0
-
-  # Target amount to be spent annually (after tax)
-  annual_spending_target: float = 50_000.0
+  # Amount below which savings cannot be withdrawn anymore
+  savings_minimum_amount: float = 50_000
+  # - Brokerage Selling Logic -
+  # ACA MAGI target that still allows 0-premium ACA bronze plan
+  target_aca_magi: float = 43_000.0
 
 
 @dataclass
@@ -58,9 +62,12 @@ class AssetsByTaxable:
   # Assets subject to ordinary income tax on withdrawl (Tradition IRA, 401k)
   ordinary_income: float = 0
 
+  def total(self) -> float:
+    return sum(getattr(self, f.name) for f in fields(self))
+
   def __str__(self) -> str:
     lines = [f"{f.name}: ${getattr(self, f.name):,.0f}" for f in fields(self)]
-    return "AssetsByTaxable(" + "; ".join(lines) + ")"
+    return f"AssetsByTaxable(Total: ${self.total():,.0f}; " + "; ".join(lines) + ")"
 
 @dataclass
 class Assets:
@@ -306,16 +313,24 @@ def process_year(year:int, age:int, params:Parameters, assets:Assets):
   cashflow.health_insurance -= health_insurance_estimate.annual_premium
   print(f"Health Insurnace: {health_insurance_estimate}")
 
-  cashflow.general_spending -= params.annual_spending_target
-  print(f"Target general spending: ${params.annual_spending_target}. Net Cashflow: ${cashflow.total():,.0f}")
+  cashflow.general_spending -= params.general_spending_target
+  print(f"Target general spending: ${params.general_spending_target}. Net Cashflow: ${cashflow.total():,.0f}")
 
   # Invest back extra money or withdraw more
   extra_money = cashflow.total()
   if (extra_money < 0):
-    print(f"WARNING! Shortfall of ${extra_money:,.0f}. Taking money out of Savings")
-    assets.savings_funds += extra_money
-    cashflow.savings_principal -= extra_money
+    savings_withdrawn = -extra_money
+    # Don't draw below the specified min amount
+    avaiable_room = assets.savings_funds - params.savings_minimum_amount
+    savings_withdrawn = min(avaiable_room, savings_withdrawn)
+    print(f"WARNING! Shortfall of ${extra_money:,.0f}. Taking ${savings_withdrawn:,.0f} out of Savings")
+    assets.savings_funds -= savings_withdrawn
+    cashflow.savings_principal += savings_withdrawn
+    if (savings_withdrawn < -extra_money):
+      print(f"ERROR! RAN OUT OF MONEY!!!")
+      sys.exit(-1)
   else:
+    # Have some extra proceeds, put it back into brokerage funds
     assets.brokerage_holdings.buy_amount(purchase_date, extra_money)
     cashflow.brokerage_principal -= extra_money
 
@@ -326,19 +341,30 @@ def process_year(year:int, age:int, params:Parameters, assets:Assets):
     raise ValueError("End of year cashflow is non-zero, indicating coding error!")
 
 
+def run_to_age(target_age: int):
+  """Run the retirement simulation to the given age, with the starting assets"""
+  year = 2026
+  age = 46
+  while age < target_age:
+    year += 1
+    age +=1
+    process_year(year, age, params, assets)
+
 
 
 if __name__ == '__main__':
-
   #holdings = HoldingsCsvLoader.load_from_file("Normalized_Holdings_2026-12-11.csv")
   #holdings._current_fund_price = 100.0
   #print(holdings)
   holdings = BaseHoldings(cost_basis=450_000, unrealized_gains=260_000)
 
   params = Parameters()
-  params.annual_roth_spent = 000
-  params.annual_savings_spent = 000
-  params.annual_spending_target = 60_000
+  params.annual_roth_spent = 0
+  params.annual_savings_spent = 0
+  params.savings_minimum_amount = 50_000
+  params.general_spending_target = 60_000
+  params.target_aca_magi = 62_000
+  #params.target_aca_magi = 42_000
   params.ss_claiming_age = 70
 
   assets = Assets()
@@ -348,12 +374,8 @@ if __name__ == '__main__':
   assets.roth_ira_gains = 100_000
   assets.traditional_ira_funds = 0
 
-  year = 2026
-  age = 46
-  for i in range(2):
-    year += 1
-    age +=1
-    process_year(year, age, params, assets)
+  run_to_age(65)
+
 
   # target_proceeds = 50_000
   # current_date = date(2027,1,1)
