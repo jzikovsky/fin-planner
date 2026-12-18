@@ -37,16 +37,16 @@ class Parameters:
   general_spending_target: Annotated[float, FieldSpec("General Spending Target", 0.0, 150_000.0, step=1_000.0, default=50_000.0)] = 50_000.0
   # - Fixed spending amounts
   # Dollars to take out of ROTH IRA (non-penalty distrib only) and spend
-  annual_roth_spent: Annotated[float, FieldSpec("Annual Roth Spent", 0.0, 50_000.0, step=500.0, default=0.0)] = 0.0
+  annual_roth_spent: Annotated[float, FieldSpec("Annual Roth Spent", 0.0, 50_000.0, step=1000.0, default=0.0)] = 0.0
   # Dollars to take out of savings and spend
-  annual_savings_spent: Annotated[float, FieldSpec("Annual Savings Spent", 0.0, 50_000.0, step=500.0, default=0.0)] = 0.0
+  annual_savings_spent: Annotated[float, FieldSpec("Annual Savings Spent", 0.0, 50_000.0, step=1000.0, default=0.0)] = 0.0
   # - Fund handling logic-
   # Fraction of savings interest income to be returned to savings. 0 = spend all of it.
   savings_interest_reinvestment: Annotated[float, FieldSpec("Savings Interest Reinvested", 0.0, 1.0, step=0.05, default=1.0)] = 1.0
   # Fraction of dividends auto-reinvested. 0 = spend all of it
   dividend_reinvestment: Annotated[float, FieldSpec("Dividends Reinvested", 0.0, 1.0, step=0.05, default=0.0)] = 0.0
   # Amount below which savings cannot be withdrawn anymore
-  savings_minimum_amount: Annotated[float, FieldSpec("Savings Minimum Amount", 0.0, 200_000.0, step=5_000.0, default=50_000.0)] = 50_000
+  savings_minimum_balance: Annotated[float, FieldSpec("Savings Minimum Amount", 0.0, 200_000.0, step=5_000.0, default=50_000.0)] = 50_000
   # - Brokerage Selling Logic -
   # ACA MAGI target that still allows 0-premium ACA bronze plan
   target_aca_magi: Annotated[float, FieldSpec("Target ACA MAGI", 0.0, 150_000.0, step=1_000.0, default=43_000.0)] = 43_000.0
@@ -197,7 +197,7 @@ def process_year(year:int, age:int, params:Parameters, assets: Assets):
   print(f"Savings Interest: Earned ${interest_earned:,.0f}, Reinvested ${interest_saved:,.0f}, Kept ${interest_kept:,.0f} for other spending")
 
   # Now spending savings principal
-  cashflow.savings_principal += assets.withdraw_savings(params.annual_savings_spent)
+  cashflow.savings_principal += assets.withdraw_savings(params.annual_savings_spent, params.savings_minimum_balance)
 
   # ---- Now Roth IRA ----
   # Spend some fixed amount of Roth
@@ -235,12 +235,11 @@ def process_year(year:int, age:int, params:Parameters, assets: Assets):
     (sale_cap_gains, sale_proceeds) = assets.brokerage_holdings.sell_target_capital_gains(agi_shortfall)
     annual_income.capital_gains_lt = sale_cap_gains
     cashflow.brokerage_principal += sale_proceeds
-
   else:
     print(f"Reached Medicare age")
     # TODO! Alternative spending shortfall method
 
-  # At this point, cashflows are determined. Compute and pay taxes
+  # At this point, tax-affecting cashflows are determined. Compute and pay taxes
   taxes = annual_income.calculate_all_taxes()
   print(f"Taxes with capital gains: {taxes}")
   cashflow.taxes -= (taxes.federal_taxes + taxes.new_york_taxes)
@@ -255,21 +254,19 @@ def process_year(year:int, age:int, params:Parameters, assets: Assets):
 
   # Invest back extra money or withdraw more
   extra_money = cashflow.total()
-  if (extra_money < 0):
-    savings_withdrawn = -extra_money
-    # Don't draw below the specified min amount
-    avaiable_room = assets.savings_funds - params.savings_minimum_amount
-    savings_withdrawn = min(avaiable_room, savings_withdrawn)
-    print(f"WARNING! Shortfall of ${extra_money:,.0f}. Taking ${savings_withdrawn:,.0f} out of Savings")
-    assets.savings_funds -= savings_withdrawn
+  money_missing = -extra_money
+  if (money_missing > 0):
+    print(f"WARNING! Shortfall of ${extra_money:,.0f}. Taking ${money_missing:,.0f} out of Savings")
+    savings_withdrawn = assets.withdraw_savings(money_missing, params.savings_minimum_balance)
     cashflow.savings_principal += savings_withdrawn
-    still_missing = (-extra_money) - savings_withdrawn
+    still_missing = money_missing - savings_withdrawn
     if (still_missing > 0):
       # Roth fallback
-      assets
-
-      print(f"ERROR! RAN OUT OF MONEY!!!")
-      raise ValueError(f"Ran out of money in year {year} (age {age})!")
+      roth_withdrawal = assets.withdraw_roth_no_penalty(age, still_missing)
+      cashflow.roth_withdrawal += roth_withdrawal
+      if (roth_withdrawal < still_missing):
+        print(f"ERROR! RAN OUT OF MONEY!!!")
+        raise ValueError(f"Ran out of money in year {year} (age {age})!")
   else:
     # Have some extra proceeds, put it back into brokerage funds
     assets.brokerage_holdings.buy_amount(purchase_date, extra_money)
@@ -311,9 +308,9 @@ if __name__ == '__main__':
   holdings = BaseHoldings(cost_basis=450_000, unrealized_gains=260_000)
 
   params = Parameters()
-  params.annual_roth_spent = 50_000
-  params.annual_savings_spent = 0
-  params.savings_minimum_amount = 50_000
+  params.annual_roth_spent = 1000
+  params.annual_savings_spent = 15_000
+  params.savings_minimum_balance = 50_000
   params.general_spending_target = 60_000
   params.target_aca_magi = 62_000
   #params.target_aca_magi = 42_000

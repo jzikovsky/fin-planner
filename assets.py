@@ -55,9 +55,15 @@ class Assets:
     self.traditional_ira_funds += new_gains
     print(f"Traditional IRA appreciates by ${new_gains:,.0f} for a new balance of ${self.traditional_ira_funds:,.0f} ")
 
-  def withdraw_savings(self, amount:float):
+  def withdraw_savings(self, amount:float, minimum_balance:float):
     """  Withdraw from savings, up to what is available """
-    actual_withdrawal = min(amount, self.savings_funds)
+    if (amount < 0):
+      raise ValueError("Amount must be > 0")
+    if self.savings_funds < minimum_balance or amount == 0:
+      return 0
+    # Don't draw below the specified min amount
+    available_room = self.savings_funds - minimum_balance
+    actual_withdrawal = min(available_room, amount)
     self.savings_funds -= actual_withdrawal
     print(f"Withdrew ${actual_withdrawal:,.0f} from Savings, wanted ${amount:,.0f}")
     return actual_withdrawal
