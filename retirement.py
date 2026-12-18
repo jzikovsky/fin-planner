@@ -1,11 +1,11 @@
 import copy
 import math
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, fields
 from datetime import date
 from typing import Annotated
-from dateutil.relativedelta import relativedelta
 
-from holdings import Holdings, HoldingsCsvLoader, BaseHoldings
+from assets import Assets
+from holdings import BaseHoldings
 from taxes import AnnualIncome, AnnualTaxes, FieldSpec, HealthInsuranceEstimate
 
 """Parameters for computing returns and choosing actions"""
@@ -14,7 +14,6 @@ class Parameters:
   # -- Financial Params ---
   # Assumed overall inflation multiplier (reduces yields).
   inflation: Annotated[float, FieldSpec("Inflation Rate", 0.0, 0.10, step=0.005, default=0.02)] = 0.02
-  inflation_multiplier: Annotated[float, FieldSpec("Inflation Multiplier", 1.0, 1.10, step=0.005, default=1.02)] = 1.02
 
   # Assumed savings interest rate, nominal (not inflation-adjusted)
   savings_interest_rate_nominal: Annotated[float, FieldSpec("Savings Interest Rate (Nominal)", 0.0, 0.10, step=0.0025, default=0.035)] = 0.035
@@ -51,61 +50,6 @@ class Parameters:
   # - Brokerage Selling Logic -
   # ACA MAGI target that still allows 0-premium ACA bronze plan
   target_aca_magi: Annotated[float, FieldSpec("Target ACA MAGI", 0.0, 150_000.0, step=1_000.0, default=43_000.0)] = 43_000.0
-
-
-@dataclass
-class AssetsByTaxable:
-  """Return"""
-  # Assets that can be withdrawn with no tax (e.g. savings, Roth)
-  tax_free : float = 0
-  # Assets subject to capital gains (taxable brokerage gains, dividends, 2nd house appreciation)
-  capital_gains: float = 0
-  # Assets subject to ordinary income tax on withdrawl (Tradition IRA, 401k)
-  ordinary_income: float = 0
-
-  def total(self) -> float:
-    return sum(getattr(self, f.name) for f in fields(self))
-
-  def __str__(self) -> str:
-    lines = [f"{f.name}: ${getattr(self, f.name):,.0f}" for f in fields(self)]
-    return f"AssetsByTaxable(Total: ${self.total():,.0f}; " + "; ".join(lines) + ")"
-
-@dataclass
-class Assets:
-  """Assets held at any point in time"""
-  # Dollar amount in regular taxable savings accounts or CDs etc.
-  savings_funds: float = 0
-  # Dollar amount originally contributed to Roth (can be withdrawn tax-free). NOTE: 90k is the max 2012-2026.
-  roth_ira_original_contribution: float= 0
-  # Dollar value that the roth IRA has gained (cannot withdraw before age 59.5 without penalty)
-  roth_ira_gains: float= 0
-  # Dollar amount in Traditional IRA / rolled over from 401k (tax-free until withdrawal)
-  traditional_ira_funds: float= 0
-  # List of share holdings in the brokerage fund
-  brokerage_holdings: BaseHoldings = field(default_factory=BaseHoldings)
-
-  def brokerage_funds(self):
-    """Dollar value of the assets in the taxable brokerage account"""
-    return self.brokerage_holdings.total_value()
-
-  def roth_ira_total(self):
-    return self.roth_ira_gains + self.roth_ira_original_contribution
-
-  def get_assets_taxable(self):
-    taxable = AssetsByTaxable()
-    taxable.tax_free += self.savings_funds
-    taxable.tax_free += self.roth_ira_original_contribution
-    taxable.tax_free += self.roth_ira_gains
-    taxable.tax_free += self.brokerage_holdings.total_cost_basis()
-    taxable.capital_gains  += (self.brokerage_holdings.total_value() - self.brokerage_holdings.total_cost_basis())
-    taxable.ordinary_income += self.traditional_ira_funds
-    return taxable
-
-  def __str__(self) -> str:
-    lines = [f"{f.name}: ${getattr(self, f.name):,.0f}" for f in fields(self) if f.name != "brokerage_holdings"]
-    return "Assets(" + "; ".join(lines) + f"; brokerage_holdings: ${self.brokerage_funds():,.0f})"
-
-
 
 
 @dataclass
@@ -219,7 +163,7 @@ def calculate_fra_benefit(
 
 
 # ====================================================================================
-def process_year(year:int, age:int, params:Parameters, assets:Assets):
+def process_year(year:int, age:int, params:Parameters, assets: Assets):
   """Advance the clock by one year.
    - Withdraw funds as described by parameters.
    - Calculate investment earnings 
@@ -251,37 +195,18 @@ def process_year(year:int, age:int, params:Parameters, assets:Assets):
   assets.savings_funds += interest_saved
   cashflow.savings_principal -= interest_saved
   print(f"Savings Interest: Earned ${interest_earned:,.0f}, Reinvested ${interest_saved:,.0f}, Kept ${interest_kept:,.0f} for other spending")
+
   # Now spending savings principal
-  cashflow.savings_principal += params.annual_savings_spent
-  assets.savings_funds -= params.annual_savings_spent
-  assets.savings_funds /= params.inflation_multiplier
-  print(f"Savings: Spent ${params.annual_savings_spent:,.0f}, Remaining Balance ${assets.savings_funds:,.0f}")
+  cashflow.savings_principal += assets.withdraw_savings(params.annual_savings_spent)
 
   # ---- Now Roth IRA ----
-  if (age > 59.5):
-    # Can spend the gains without penalty
-    cashflow.roth_withdrawal = min(params.annual_roth_spent, (assets.roth_ira_original_contribution + assets.roth_ira_gains))
-    # Always spend original contribution FIRST
-    contribution_spend = min(cashflow.roth_withdrawal, assets.roth_ira_original_contribution)
-    assets.roth_ira_original_contribution -= contribution_spend
-    # Then the gains (still not taxable!)
-    gains_spend = cashflow.roth_withdrawal - contribution_spend
-    assets.roth_ira_gains -= gains_spend
-  else:
-    # Can only spend original contribution
-    cashflow.roth_withdrawal = min(params.annual_roth_spent, assets.roth_ira_original_contribution)
-    assets.roth_ira_original_contribution -= cashflow.roth_withdrawal
-
-  # Now add Roth earnings
-  new_roth_gains = assets.roth_ira_total() * params.ira_annual_yield
-  assets.roth_ira_gains += new_roth_gains
-  # Degrade for inflation
-  assets.roth_ira_original_contribution /= params.inflation_multiplier
-  assets.roth_ira_gains /= params.inflation_multiplier
-  print(f"Roth IRA: Spent ${cashflow.roth_withdrawal:,.0f}. Balance: ${assets.roth_ira_original_contribution:,.0f} contrib, ${assets.roth_ira_gains:,.0f} gains")
+  # Spend some fixed amount of Roth
+  cashflow.roth_withdrawal += assets.withdraw_roth_no_penalty(age, params.annual_roth_spent)
+  #  add Roth earnings
+  assets.appreciate_roth(params.ira_annual_yield)
 
   # --- Now Trad IRA / 401k ----
-  assets.traditional_ira_funds *= (1 + params.ira_annual_yield - params.inflation)
+  assets.appreciate_traditional_ira(params.ira_annual_yield)
 
   # --- Now taxable brokerage ---
   dividends_earned = assets.brokerage_holdings.total_value() * params.brokerage_dividend_yield
@@ -295,8 +220,7 @@ def process_year(year:int, age:int, params:Parameters, assets:Assets):
   # Now increase the price for next year (asset growth)
   assets.brokerage_holdings.appreciate_for_asset_growth(params.brokerage_asset_increase)
   # And adjust for inflation
-  assets.brokerage_holdings.depreciate_for_inflation(params.inflation)
-  print(f"Brokerage funds after dividends, gains, inflation: {assets.brokerage_holdings}")
+  print(f"Brokerage funds after dividends, gains: {assets.brokerage_holdings}")
 
   taxes = annual_income.calculate_all_taxes()
   print(annual_income)
@@ -339,13 +263,20 @@ def process_year(year:int, age:int, params:Parameters, assets:Assets):
     print(f"WARNING! Shortfall of ${extra_money:,.0f}. Taking ${savings_withdrawn:,.0f} out of Savings")
     assets.savings_funds -= savings_withdrawn
     cashflow.savings_principal += savings_withdrawn
-    if (savings_withdrawn < -extra_money):
+    still_missing = (-extra_money) - savings_withdrawn
+    if (still_missing > 0):
+      # Roth fallback
+      assets
+
       print(f"ERROR! RAN OUT OF MONEY!!!")
       raise ValueError(f"Ran out of money in year {year} (age {age})!")
   else:
     # Have some extra proceeds, put it back into brokerage funds
     assets.brokerage_holdings.buy_amount(purchase_date, extra_money)
     cashflow.brokerage_principal -= extra_money
+
+  # ------- End of year inflation --------
+  assets.apply_inflation(params.inflation)
 
   print(f"Final Net Cashflow ${cashflow.total():,.0f}. {cashflow}")
   print(f"Final Assets: {assets}")
@@ -380,7 +311,7 @@ if __name__ == '__main__':
   holdings = BaseHoldings(cost_basis=450_000, unrealized_gains=260_000)
 
   params = Parameters()
-  params.annual_roth_spent = 0
+  params.annual_roth_spent = 50_000
   params.annual_savings_spent = 0
   params.savings_minimum_amount = 50_000
   params.general_spending_target = 60_000

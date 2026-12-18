@@ -6,7 +6,8 @@ from tkinter import ttk
 from typing import Annotated, get_args, get_origin, get_type_hints
 
 from holdings import BaseHoldings
-from retirement import AnnualData, Assets, Parameters, run_to_age
+from retirement import AnnualData, Parameters, run_to_age
+from assets import Assets
 from taxes import FieldSpec
 
 TARGET_AGE = 65
@@ -191,6 +192,7 @@ class RetirementPlannerApp:
       ("capital_gains", "Capital Gains"),
       ("ordinary_income", "Ordinary Income"),
       ("total", "Total"),
+      ("post_tax_total", "Post-Tax Total"),
     ]
 
     assets_frame = ttk.LabelFrame(
@@ -610,6 +612,7 @@ class RetirementPlannerApp:
       "capital_gains": _format_dollars(taxable.capital_gains),
       "ordinary_income": _format_dollars(taxable.ordinary_income),
       "total": _format_dollars(taxable.total()),
+      "post_tax_total": _format_dollars(taxable.estimate_post_tax_value())
     }
     for row_id, label in self._taxable_rows:
       self._taxable_tree.item(row_id, values=(label, taxable_values[row_id]))
