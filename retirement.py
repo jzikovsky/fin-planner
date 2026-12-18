@@ -1,3 +1,4 @@
+import copy
 import math
 from dataclasses import dataclass, field, fields
 from datetime import date
@@ -30,16 +31,16 @@ class Parameters:
   # Estimate from the SSA as to your retirement benefits obtained if taking retirement at 67 (full retirement age). Actual benefits will vary with retirement age
   ss_estimated_fra_benefits: Annotated[float, FieldSpec("SS Monthly FRA Benefit", 0.0, 6_000.0, step=100.0, default=3_000.0)] = 3000.0
   # Age at which to start claiming retirement benefits (will ignore monthly differences for now)
-  ss_claiming_age: Annotated[int, FieldSpec("SS Claiming Age", 62, 70, step=1, default=62)] = 62
+  ss_claiming_age: Annotated[int, FieldSpec("SS Claiming Age", 62, 70, step=1, default=70)] = 70
 
   # --- Spending Algorithm ---
   # Target amount to be spent annually (after tax) - general spending, not counting medical or taxes
   general_spending_target: Annotated[float, FieldSpec("General Spending Target", 0.0, 150_000.0, step=1_000.0, default=50_000.0)] = 50_000.0
   # - Fixed spending amounts
   # Dollars to take out of ROTH IRA (non-penalty distrib only) and spend
-  annual_roth_spent: Annotated[float, FieldSpec("Annual Roth Spent", 0.0, 50_000.0, step=500.0, default=2_000.0)] = 2_000.0
+  annual_roth_spent: Annotated[float, FieldSpec("Annual Roth Spent", 0.0, 50_000.0, step=500.0, default=0.0)] = 0.0
   # Dollars to take out of savings and spend
-  annual_savings_spent: Annotated[float, FieldSpec("Annual Savings Spent", 0.0, 50_000.0, step=500.0, default=1_000.0)] = 1_000.0
+  annual_savings_spent: Annotated[float, FieldSpec("Annual Savings Spent", 0.0, 50_000.0, step=500.0, default=0.0)] = 0.0
   # - Fund handling logic-
   # Fraction of savings interest income to be returned to savings. 0 = spend all of it.
   savings_interest_reinvestment: Annotated[float, FieldSpec("Savings Interest Reinvested", 0.0, 1.0, step=0.05, default=1.0)] = 1.0
@@ -131,6 +132,18 @@ class AnnualCashFlow:
   def __str__(self) -> str:
      lines = [f"{f.name}: ${getattr(self, f.name):,.0f}" for f in fields(self)]
      return "AnnualCashFlow(" + "; ".join(lines) + ")"
+
+
+@dataclass
+class AnnualData:
+  """Summary of all the data for a given year"""
+  year: int
+  age: int
+  income: AnnualIncome
+  taxes: AnnualTaxes
+  cashflow: AnnualCashFlow
+  # Assets at the end of the given year
+  assets_eoy: Assets
 
 
 
@@ -340,15 +353,23 @@ def process_year(year:int, age:int, params:Parameters, assets:Assets):
   if (abs(cashflow.total()) > 1):
     raise ValueError("End of year cashflow is non-zero, indicating coding error!")
 
+  return AnnualData(year, age, copy.deepcopy(annual_income),
+                    copy.deepcopy(taxes), copy.deepcopy(cashflow),
+                    copy.deepcopy(assets))
+
+
 
 def run_to_age(params : Parameters, assets: Assets, target_age: int):
   """Run the retirement simulation to the given age, with the starting assets"""
+  annual_data = []
   year = 2026
   age = 46
   while age < target_age:
     year += 1
     age +=1
-    process_year(year, age, params, assets)
+    this_year = process_year(year, age, params, assets)
+    annual_data.append(this_year)
+  return annual_data
 
 
 
@@ -374,7 +395,7 @@ if __name__ == '__main__':
   assets.roth_ira_gains = 100_000
   assets.traditional_ira_funds = 0
 
-  run_to_age(params, assets, 65)
+  x = run_to_age(params, assets, 65)
 
 
   # target_proceeds = 50_000
