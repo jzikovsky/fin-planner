@@ -61,7 +61,7 @@ def _build_initial_assets() -> Assets:
     savings_funds=200_000,
     roth_ira_original_contribution=90_000,
     roth_ira_gains=100_000,
-    traditional_ira_funds=0,
+    traditional_ira_funds=700_000,
     brokerage_holdings=BaseHoldings(cost_basis=450_000, unrealized_gains=260_000),
   )
 

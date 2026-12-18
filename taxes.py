@@ -297,6 +297,7 @@ def calculate_federal_tax(income: AnnualIncome) -> AnnualTaxes:
   """
   non_ss_agi, qualified_divs, net_ltcg, taxable_rental = _compute_non_ss_agi(income)
   taxable_ss = _taxable_social_security(non_ss_agi, income.social_security_benefits)
+  #print(f"Taxable SS: ${taxable_ss}")
   agi = non_ss_agi + taxable_ss
   non_taxable_ss = max(0.0, income.social_security_benefits) - taxable_ss
   magi_for_aca = agi + non_taxable_ss

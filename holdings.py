@@ -47,8 +47,11 @@ class BaseHoldings:
     """Total holdings value at current price"""
     return self.cost_basis + self.unrealized_gains
 
+  def total_unrealized_gains(self) -> float:
+    return (self.total_value() - self.total_cost_basis())
+
   def __str__(self) -> str:
-    return f"Holdings(Total Value=${self.total_value():,.0f}; Cost Basis=${self.total_cost_basis():,.0f}"
+    return f"Holdings(Total Value=${self.total_value():,.0f}; Cost Basis=${self.total_cost_basis():,.0f}; Unrealized Gains=${self.total_unrealized_gains():,.0f}; )"
 
   def appreciate_for_asset_growth(self, appreciation_fraction):
     """Make the assets appreciate by the given percentage (e.g. 0.05 for 5% asset growth)"""
@@ -77,7 +80,7 @@ class BaseHoldings:
     # Each dollar of current value cost this many dollars
     average_cost_fraction = self.cost_basis / (self.unrealized_gains + self.cost_basis)
     # Amount we can actually do
-    total_gains = min(self.cost_basis, target_gains)
+    total_gains = min(self.unrealized_gains, target_gains)
     # To reach target gains, would need to sell this much
     total_proceeds = total_gains / average_cost_fraction
     cost_basis_of_sale = total_proceeds - total_gains
@@ -192,3 +195,8 @@ class HoldingsCsvLoader:
         lots.append(lot)
 
     return Holdings(lots=lots)
+
+
+if __name__ == '__main__':
+    holdings = BaseHoldings(100_000, 50_000)
+    holdings.sell_target_capital_gains(150_000)

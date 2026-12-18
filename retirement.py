@@ -393,9 +393,9 @@ if __name__ == '__main__':
   assets.brokerage_holdings = holdings
   assets.roth_ira_original_contribution = 90_000
   assets.roth_ira_gains = 100_000
-  assets.traditional_ira_funds = 0
+  assets.traditional_ira_funds = 700_000
 
-  x = run_to_age(params, assets, 47)
+  x = run_to_age(params, assets, 65)
 
 
   # target_proceeds = 50_000

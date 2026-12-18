@@ -136,6 +136,7 @@ class TaxCalculatorApp:
     self._fed_tax_var = tk.StringVar()
     self._ny_tax_var = tk.StringVar()
     self._total_tax_var = tk.StringVar()
+    self._effective_tax_rate = tk.StringVar()
     self._health_plan_var = tk.StringVar()
     self._health_premium_var = tk.StringVar()
     self._total_costs_var = tk.StringVar()
@@ -148,6 +149,7 @@ class TaxCalculatorApp:
       ("Federal Tax Owing:", self._fed_tax_var, True),
       ("New York State Tax Owing:", self._ny_tax_var, True),
       ("Total Tax Owing:", self._total_tax_var, True),
+      ("Effective Tax Rate:", self._effective_tax_rate, True),
       ("NY Health Insurance Plan:", self._health_plan_var, False),
       ("Annual Health Premium (After Subsidy):", self._health_premium_var, True),
       ("Total Annual Costs:", self._total_costs_var, True),
@@ -305,7 +307,10 @@ class TaxCalculatorApp:
     self._taxable_var.set(f"${taxes.federal_taxable_income:,.2f}")
     self._fed_tax_var.set(f"${taxes.federal_taxes:,.2f}")
     self._ny_tax_var.set(f"${taxes.new_york_taxes:,.2f}")
-    self._total_tax_var.set(f"${taxes.federal_taxes + taxes.new_york_taxes:,.2f}")
+    total_taxes = taxes.federal_taxes + taxes.new_york_taxes
+    self._total_tax_var.set(f"${total_taxes :,.2f}")
+    tax_rate = (total_taxes / taxes.agi) if taxes.agi > 0 else 0
+    self._effective_tax_rate.set(f"{tax_rate:.2%}")
     self._health_plan_var.set(health.plan.value)
     self._health_premium_var.set(
       f"${health.annual_premium:,.2f} (${health.monthly_premium:,.2f}/mo)"
