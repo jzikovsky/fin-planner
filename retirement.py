@@ -324,7 +324,7 @@ def process_year(year:int, age:int, params:Parameters, assets:Assets):
   # Medical Insurance Costs
   health_insurance_estimate : HealthInsuranceEstimate = annual_income.calculate_ny_health_insurance()
   cashflow.health_insurance -= health_insurance_estimate.annual_premium
-  print(f"Health Insurnace: {health_insurance_estimate}")
+  print(f"Health Insurance: {health_insurance_estimate}")
 
   cashflow.general_spending -= params.general_spending_target
   print(f"Target general spending: ${params.general_spending_target}. Net Cashflow: ${cashflow.total():,.0f}")
@@ -395,7 +395,7 @@ if __name__ == '__main__':
   assets.roth_ira_gains = 100_000
   assets.traditional_ira_funds = 0
 
-  x = run_to_age(params, assets, 65)
+  x = run_to_age(params, assets, 47)
 
 
   # target_proceeds = 50_000

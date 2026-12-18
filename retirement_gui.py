@@ -6,7 +6,7 @@ from tkinter import ttk
 from typing import Annotated, get_args, get_origin, get_type_hints
 
 from holdings import BaseHoldings
-from retirement import Assets, Parameters, run_to_age
+from retirement import AnnualData, Assets, Parameters, run_to_age
 from taxes import FieldSpec
 
 TARGET_AGE = 65
@@ -49,6 +49,13 @@ def _format_value(value: int | float, field_type: type) -> str:
   return f"{rounded:.4f}".rstrip("0").rstrip(".")
 
 
+def _format_dollars(value: float) -> str:
+  rounded = round(value)
+  if rounded < 0:
+    return f"-${abs(rounded):,.0f}"
+  return f"${rounded:,.0f}"
+
+
 def _build_initial_assets() -> Assets:
   return Assets(
     savings_funds=200_000,
@@ -57,6 +64,21 @@ def _build_initial_assets() -> Assets:
     traditional_ira_funds=0,
     brokerage_holdings=BaseHoldings(cost_basis=450_000, unrealized_gains=260_000),
   )
+
+
+def _asset_breakdown_values(assets: Assets) -> dict[str, float]:
+  cost_basis = assets.brokerage_holdings.total_cost_basis()
+  total_brokerage = assets.brokerage_funds()
+  return {
+    "savings_funds": assets.savings_funds,
+    "roth_ira_original_contribution": assets.roth_ira_original_contribution,
+    "roth_ira_gains": assets.roth_ira_gains,
+    "traditional_ira_funds": assets.traditional_ira_funds,
+    "brokerage_holdings": total_brokerage,
+    "brokerage_cost_basis": cost_basis,
+    "brokerage_unrealized_gains": total_brokerage - cost_basis,
+    "total_assets": assets.get_assets_taxable().total(),
+  }
 
 
 class RetirementPlannerApp:
@@ -74,36 +96,46 @@ class RetirementPlannerApp:
     self._scales: dict[str, ttk.Scale] = {}
     self._values: dict[str, int | float] = {}
     self._meta: dict[str, tuple[type, FieldSpec]] = {}
+    self._annual_data: list[AnnualData] = []
+    self._selected_age: int = TARGET_AGE
 
-    container = ttk.Frame(root, padding=14)
+    container = ttk.Frame(root, padding=12)
     container.grid(row=0, column=0, sticky="nsew")
     container.columnconfigure(0, weight=1)
-    container.rowconfigure(1, weight=1)
+    container.rowconfigure(3, weight=1)
 
+    # Parameter sliders arranged in 2 columns to keep total window height compact.
     grid_frame = ttk.Frame(container)
     grid_frame.grid(row=0, column=0, sticky="ew")
-    grid_frame.columnconfigure(1, weight=1, minsize=260)
+    grid_frame.columnconfigure(1, weight=1, minsize=180)
+    grid_frame.columnconfigure(4, weight=1, minsize=180)
 
-    for row_idx, (name, field_type, spec) in enumerate(self._field_specs):
+    half = (len(self._field_specs) + 1) // 2
+    for idx, (name, field_type, spec) in enumerate(self._field_specs):
       self._meta[name] = (field_type, spec)
       initial_val: int | float = (
         int(round(spec.default)) if field_type is int else float(spec.default)
       )
       self._values[name] = initial_val
 
+      col_block = 0 if idx < half else 1
+      row_idx = idx if idx < half else idx - half
+      col_offset = col_block * 3
+      left_pad = (20, 10) if col_block == 1 else (0, 10)
+
       label = ttk.Label(grid_frame, text=spec.label)
-      label.grid(row=row_idx, column=0, sticky="w", padx=(0, 12), pady=3)
+      label.grid(row=row_idx, column=col_offset, sticky="w", padx=left_pad, pady=2)
 
       scale = ttk.Scale(
         grid_frame,
         from_=spec.min_val,
         to=spec.max_val,
         orient=tk.HORIZONTAL,
-        length=260,
+        length=190,
         takefocus=True,
         command=lambda raw, n=name: self._on_slider_move(n, raw),
       )
-      scale.grid(row=row_idx, column=1, sticky="ew", padx=(0, 12), pady=3)
+      scale.grid(row=row_idx, column=col_offset + 1, sticky="ew", padx=(0, 8), pady=2)
 
       # Focus slider on click and move by spec.step on arrow / navigation keys.
       scale.bind("<Button-1>", lambda _e, s=scale: s.focus_set())
@@ -117,8 +149,8 @@ class RetirementPlannerApp:
       scale.bind("<End>", lambda _e, n=name: self._on_slider_jump(n, to_max=True))
 
       var = tk.StringVar(value=_format_value(initial_val, field_type))
-      entry = ttk.Entry(grid_frame, textvariable=var, width=14, justify="right")
-      entry.grid(row=row_idx, column=2, sticky="e", pady=3)
+      entry = ttk.Entry(grid_frame, textvariable=var, width=10, justify="right")
+      entry.grid(row=row_idx, column=col_offset + 2, sticky="e", pady=2)
 
       entry.bind("<KeyRelease>", lambda _e, n=name: self._on_entry_change(n))
       entry.bind("<FocusOut>", lambda _e, n=name: self._on_entry_commit(n))
@@ -139,12 +171,11 @@ class RetirementPlannerApp:
     finally:
       self._updating = False
 
-    # Bottom results section with two side-by-side tables
+    # Age 65 summary tables (2 side-by-side tables)
     tables_frame = ttk.Frame(container)
-    tables_frame.grid(row=1, column=0, sticky="nsew", pady=(12, 0))
+    tables_frame.grid(row=1, column=0, sticky="ew", pady=(10, 0))
     tables_frame.columnconfigure(0, weight=1)
     tables_frame.columnconfigure(1, weight=1)
-    tables_frame.rowconfigure(0, weight=1)
 
     self._assets_rows: list[tuple[str, str]] = [
       ("savings_funds", "Savings Funds"),
@@ -152,6 +183,8 @@ class RetirementPlannerApp:
       ("roth_ira_gains", "Roth IRA Gains"),
       ("traditional_ira_funds", "Traditional IRA Funds"),
       ("brokerage_holdings", "Brokerage Holdings"),
+      ("brokerage_cost_basis", "  Cost Basis"),
+      ("brokerage_unrealized_gains", "  Unrealized Gains"),
     ]
     self._taxable_rows: list[tuple[str, str]] = [
       ("tax_free", "Tax Free"),
@@ -163,7 +196,7 @@ class RetirementPlannerApp:
     assets_frame = ttk.LabelFrame(
       tables_frame,
       text=f"Resulting Assets (Age {TARGET_AGE})",
-      padding=8,
+      padding=6,
     )
     assets_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
     assets_frame.columnconfigure(0, weight=1)
@@ -173,13 +206,13 @@ class RetirementPlannerApp:
       heading_left="Asset",
       heading_right="Value",
       rows=self._assets_rows,
-      height=5,
+      height=7,
     )
 
     taxable_frame = ttk.LabelFrame(
       tables_frame,
       text=f"Assets by Taxable Breakdown (Age {TARGET_AGE})",
-      padding=8,
+      padding=6,
     )
     taxable_frame.grid(row=0, column=1, sticky="nsew")
     taxable_frame.columnconfigure(0, weight=1)
@@ -189,8 +222,127 @@ class RetirementPlannerApp:
       heading_left="Tax Bucket",
       heading_right="Value",
       rows=self._taxable_rows,
-      height=5,
+      height=7,
       bold_row_ids={"total"},
+    )
+
+    # Slider to select an individual simulated age/year
+    age_frame = ttk.Frame(container)
+    age_frame.grid(row=2, column=0, sticky="ew", pady=(10, 0))
+    age_frame.columnconfigure(1, weight=1)
+
+    ttk.Label(age_frame, text="Selected Year / Age:").grid(
+      row=0, column=0, sticky="w", padx=(0, 10)
+    )
+    self._age_scale = ttk.Scale(
+      age_frame,
+      from_=47,
+      to=TARGET_AGE,
+      orient=tk.HORIZONTAL,
+      takefocus=True,
+      command=self._on_age_slider_move,
+    )
+    self._age_scale.grid(row=0, column=1, sticky="ew", padx=(0, 10))
+    self._age_scale.bind("<Button-1>", lambda _e: self._age_scale.focus_set())
+    self._age_scale.bind("<Left>", lambda _e: self._on_age_step(-1))
+    self._age_scale.bind("<Down>", lambda _e: self._on_age_step(-1))
+    self._age_scale.bind("<Right>", lambda _e: self._on_age_step(1))
+    self._age_scale.bind("<Up>", lambda _e: self._on_age_step(1))
+    self._age_scale.bind("<Prior>", lambda _e: self._on_age_step(5))
+    self._age_scale.bind("<Next>", lambda _e: self._on_age_step(-5))
+    self._age_scale.bind("<Home>", lambda _e: self._on_age_jump(to_max=False))
+    self._age_scale.bind("<End>", lambda _e: self._on_age_jump(to_max=True))
+
+    self._age_label_var = tk.StringVar(value=f"Age {TARGET_AGE}")
+    ttk.Label(
+      age_frame,
+      textvariable=self._age_label_var,
+      font=("Segoe UI", 9, "bold"),
+      width=18,
+      anchor="e",
+    ).grid(row=0, column=2, sticky="e")
+
+    # 4 detail tables for the selected year (income, taxes, cashflow, assets)
+    detail_frame = ttk.Frame(container)
+    detail_frame.grid(row=3, column=0, sticky="nsew", pady=(8, 0))
+    for col in range(4):
+      detail_frame.columnconfigure(col, weight=1)
+    detail_frame.rowconfigure(0, weight=1)
+
+    self._year_income_rows: list[tuple[str, str]] = [
+      ("employment_income", "Employment Income"),
+      ("taxable_interest", "Taxable Interest"),
+      ("nonqualified_dividends", "Non-Qual Dividends"),
+      ("qualified_dividends", "Qualified Dividends"),
+      ("traditional_ira_distributions", "Trad IRA Distrib"),
+      ("capital_gains_lt", "LT Capital Gains"),
+      ("net_rental_income", "Net Rental Income"),
+      ("rental_capital_depreciation", "Rental Depreciation"),
+      ("social_security_benefits", "Social Security"),
+    ]
+    self._year_taxes_rows: list[tuple[str, str]] = [
+      ("agi", "AGI"),
+      ("aca_magi", "ACA MAGI"),
+      ("federal_taxable_income", "Fed Taxable Income"),
+      ("federal_taxes", "Federal Taxes"),
+      ("new_york_taxes", "New York Taxes"),
+      ("total_taxes", "Total Taxes"),
+    ]
+    self._year_cashflow_rows: list[tuple[str, str]] = [
+      ("social_security", "Social Security"),
+      ("savings_interest", "Savings Interest"),
+      ("savings_principal", "Savings Principal"),
+      ("roth_withdrawal", "Roth Withdrawal"),
+      ("dividends", "Dividends"),
+      ("brokerage_principal", "Brokerage Principal"),
+      ("trad_ira_withdrawal", "Trad IRA Withdrawal"),
+      ("taxes", "Taxes"),
+      ("health_insurance", "Health Insurance"),
+      ("general_spending", "General Spending"),
+      ("total", "Net Cash Flow"),
+    ]
+    self._year_assets_rows: list[tuple[str, str]] = [
+      ("savings_funds", "Savings Funds"),
+      ("roth_ira_original_contribution", "Roth Orig Contrib"),
+      ("roth_ira_gains", "Roth IRA Gains"),
+      ("traditional_ira_funds", "Trad IRA Funds"),
+      ("brokerage_holdings", "Brokerage Holdings"),
+      ("brokerage_cost_basis", "  Cost Basis"),
+      ("brokerage_unrealized_gains", "  Unrealized Gains"),
+      ("total_assets", "Total Assets"),
+    ]
+
+    self._year_income_tree = self._create_detail_panel(
+      detail_frame,
+      col=0,
+      title="Income",
+      heading_left="Source",
+      rows=self._year_income_rows,
+    )
+    self._year_taxes_tree = self._create_detail_panel(
+      detail_frame,
+      col=1,
+      title="Taxes",
+      heading_left="Metric",
+      rows=self._year_taxes_rows,
+      bold_row_ids={"total_taxes"},
+    )
+    self._year_cashflow_tree = self._create_detail_panel(
+      detail_frame,
+      col=2,
+      title="Cash Flow",
+      heading_left="Item",
+      rows=self._year_cashflow_rows,
+      bold_row_ids={"total"},
+    )
+    self._year_assets_tree = self._create_detail_panel(
+      detail_frame,
+      col=3,
+      title="Assets (EOY)",
+      heading_left="Asset",
+      rows=self._year_assets_rows,
+      bold_row_ids={"total_assets"},
+      pad_right=0,
     )
 
     self._status_var = tk.StringVar(value="")
@@ -199,9 +351,34 @@ class RetirementPlannerApp:
       textvariable=self._status_var,
       foreground="#b00020",
     )
-    self._status_label.grid(row=2, column=0, sticky="w", pady=(8, 0))
+    self._status_label.grid(row=4, column=0, sticky="w", pady=(8, 0))
 
     self._recalculate()
+
+  def _create_detail_panel(
+    self,
+    parent: ttk.Frame,
+    col: int,
+    title: str,
+    heading_left: str,
+    rows: list[tuple[str, str]],
+    bold_row_ids: set[str] | None = None,
+    pad_right: int = 8,
+  ) -> ttk.Treeview:
+    frame = ttk.LabelFrame(parent, text=title, padding=6)
+    frame.grid(row=0, column=col, sticky="nsew", padx=(0, pad_right))
+    frame.columnconfigure(0, weight=1)
+    frame.rowconfigure(0, weight=1)
+    return self._create_table(
+      frame,
+      heading_left=heading_left,
+      heading_right="Value",
+      rows=rows,
+      height=11,
+      bold_row_ids=bold_row_ids,
+      left_width=135,
+      right_width=95,
+    )
 
   def _create_table(
     self,
@@ -211,6 +388,8 @@ class RetirementPlannerApp:
     rows: list[tuple[str, str]],
     height: int,
     bold_row_ids: set[str] | None = None,
+    left_width: int = 185,
+    right_width: int = 115,
   ) -> ttk.Treeview:
     tree = ttk.Treeview(
       parent,
@@ -221,8 +400,8 @@ class RetirementPlannerApp:
     )
     tree.heading("item", text=heading_left, anchor="w")
     tree.heading("value", text=heading_right, anchor="e")
-    tree.column("item", anchor="w", width=185, stretch=True)
-    tree.column("value", anchor="e", width=115, stretch=False)
+    tree.column("item", anchor="w", width=left_width, stretch=True)
+    tree.column("value", anchor="e", width=right_width, stretch=False)
     tree.tag_configure("total", font=("Segoe UI", 9, "bold"))
 
     bold_ids = bold_row_ids or set()
@@ -269,6 +448,40 @@ class RetirementPlannerApp:
     self._apply_slider_value(name, spec.max_val if to_max else spec.min_val)
     return "break"
 
+  def _apply_age_value(self, raw_age: float) -> None:
+    if not self._annual_data:
+      return
+    min_age = self._annual_data[0].age
+    max_age = self._annual_data[-1].age
+    age = int(min(max(round(raw_age), min_age), max_age))
+    self._selected_age = age
+
+    self._updating = True
+    try:
+      self._age_scale.set(age)
+    finally:
+      self._updating = False
+
+    self._update_selected_year_tables()
+
+  def _on_age_slider_move(self, raw_val: str) -> None:
+    if self._updating:
+      return
+    self._apply_age_value(float(raw_val))
+
+  def _on_age_step(self, delta: int) -> str:
+    if not self._annual_data:
+      return "break"
+    self._apply_age_value(self._selected_age + delta)
+    return "break"
+
+  def _on_age_jump(self, to_max: bool) -> str:
+    if not self._annual_data:
+      return "break"
+    target = self._annual_data[-1].age if to_max else self._annual_data[0].age
+    self._apply_age_value(target)
+    return "break"
+
   def _parse_entry(self, name: str) -> int | float | None:
     field_type, _spec = self._meta[name]
     raw = self._entry_vars[name].get().strip().replace(",", "").replace("$", "")
@@ -312,12 +525,59 @@ class RetirementPlannerApp:
       finally:
         self._updating = False
 
+  def _clear_year_tables(self) -> None:
+    self._age_label_var.set("--")
+    for tree, rows in (
+      (self._year_income_tree, self._year_income_rows),
+      (self._year_taxes_tree, self._year_taxes_rows),
+      (self._year_cashflow_tree, self._year_cashflow_rows),
+      (self._year_assets_tree, self._year_assets_rows),
+    ):
+      for row_id, label in rows:
+        tree.item(row_id, values=(label, "--"))
+
   def _clear_results(self, message: str) -> None:
+    self._annual_data = []
     for row_id, label in self._assets_rows:
       self._assets_tree.item(row_id, values=(label, "--"))
     for row_id, label in self._taxable_rows:
       self._taxable_tree.item(row_id, values=(label, "--"))
+    self._clear_year_tables()
     self._status_var.set(message)
+
+  def _update_selected_year_tables(self) -> None:
+    if not self._annual_data:
+      self._clear_year_tables()
+      return
+
+    entry = next(
+      (d for d in self._annual_data if d.age == self._selected_age),
+      self._annual_data[-1],
+    )
+    self._age_label_var.set(f"Age {entry.age} (Year {entry.year})")
+
+    for row_id, label in self._year_income_rows:
+      val = getattr(entry.income, row_id)
+      self._year_income_tree.item(row_id, values=(label, _format_dollars(val)))
+
+    tax_values = {
+      "agi": entry.taxes.agi,
+      "aca_magi": entry.taxes.aca_magi,
+      "federal_taxable_income": entry.taxes.federal_taxable_income,
+      "federal_taxes": entry.taxes.federal_taxes,
+      "new_york_taxes": entry.taxes.new_york_taxes,
+      "total_taxes": entry.taxes.federal_taxes + entry.taxes.new_york_taxes,
+    }
+    for row_id, label in self._year_taxes_rows:
+      self._year_taxes_tree.item(row_id, values=(label, _format_dollars(tax_values[row_id])))
+
+    for row_id, label in self._year_cashflow_rows:
+      val = entry.cashflow.total() if row_id == "total" else getattr(entry.cashflow, row_id)
+      self._year_cashflow_tree.item(row_id, values=(label, _format_dollars(val)))
+
+    asset_values = _asset_breakdown_values(entry.assets_eoy)
+    for row_id, label in self._year_assets_rows:
+      self._year_assets_tree.item(row_id, values=(label, _format_dollars(asset_values[row_id])))
 
   def _recalculate(self) -> None:
     parsed_values: dict[str, int | float] = {}
@@ -332,32 +592,40 @@ class RetirementPlannerApp:
       params = Parameters(**parsed_values)
       assets = _build_initial_assets()
       with contextlib.redirect_stdout(io.StringIO()):
-        run_to_age(params, assets, TARGET_AGE)
+        annual_data = run_to_age(params, assets, TARGET_AGE)
     except ValueError as exc:
       self._clear_results(str(exc))
       return
 
     self._status_var.set("")
+    self._annual_data = annual_data
     taxable = assets.get_assets_taxable()
 
-    asset_values = {
-      "savings_funds": f"${assets.savings_funds:,.0f}",
-      "roth_ira_original_contribution": f"${assets.roth_ira_original_contribution:,.0f}",
-      "roth_ira_gains": f"${assets.roth_ira_gains:,.0f}",
-      "traditional_ira_funds": f"${assets.traditional_ira_funds:,.0f}",
-      "brokerage_holdings": f"${assets.brokerage_funds():,.0f}",
-    }
+    asset_values = _asset_breakdown_values(assets)
     for row_id, label in self._assets_rows:
-      self._assets_tree.item(row_id, values=(label, asset_values[row_id]))
+      self._assets_tree.item(row_id, values=(label, _format_dollars(asset_values[row_id])))
 
     taxable_values = {
-      "tax_free": f"${taxable.tax_free:,.0f}",
-      "capital_gains": f"${taxable.capital_gains:,.0f}",
-      "ordinary_income": f"${taxable.ordinary_income:,.0f}",
-      "total": f"${taxable.total():,.0f}",
+      "tax_free": _format_dollars(taxable.tax_free),
+      "capital_gains": _format_dollars(taxable.capital_gains),
+      "ordinary_income": _format_dollars(taxable.ordinary_income),
+      "total": _format_dollars(taxable.total()),
     }
     for row_id, label in self._taxable_rows:
       self._taxable_tree.item(row_id, values=(label, taxable_values[row_id]))
+
+    if self._annual_data:
+      min_age = self._annual_data[0].age
+      max_age = self._annual_data[-1].age
+      self._selected_age = min(max(self._selected_age, min_age), max_age)
+      self._updating = True
+      try:
+        self._age_scale.configure(from_=min_age, to=max_age)
+        self._age_scale.set(self._selected_age)
+      finally:
+        self._updating = False
+
+    self._update_selected_year_tables()
 
 
 def main() -> None:

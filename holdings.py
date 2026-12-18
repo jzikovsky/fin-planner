@@ -73,13 +73,18 @@ class BaseHoldings:
     """
     if self.total_value() < 0.01:
       return (0, 0)
+    print(f"Assets before selling: {self}")
     # Each dollar of current value cost this many dollars
     average_cost_fraction = self.cost_basis / (self.unrealized_gains + self.cost_basis)
     # Amount we can actually do
     total_gains = min(self.cost_basis, target_gains)
     # To reach target gains, would need to sell this much
     total_proceeds = total_gains / average_cost_fraction
+    cost_basis_of_sale = total_proceeds - total_gains
+    self.unrealized_gains -= total_gains
+    self.cost_basis -= cost_basis_of_sale
     print(f"Sold ${total_proceeds:,.0f} with capital gains of ${total_gains:,.0f}")
+    print(f"Assets after selling: {self}")
     return (total_gains, total_proceeds)
 
 
