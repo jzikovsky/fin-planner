@@ -1,5 +1,6 @@
 import copy
 import math
+import sys
 from dataclasses import dataclass, fields
 from datetime import date
 from typing import Annotated
@@ -23,8 +24,8 @@ class Parameters:
   brokerage_dividend_qualified_portion: Annotated[float, FieldSpec("Qualified Dividend Portion", 0.0, 1.0, step=0.05, default=0.8)] = 0.8
   # Estimated annual asset price increase (not including Dividends) = capital gains. Not inflation adjusted
   brokerage_asset_increase: Annotated[float, FieldSpec("Brokerage Asset Growth", 0.0, 0.15, step=0.005, default=0.05)] = 0.05
-  # Overall compounded annual yield % for investments in Trad IRA / 401k. Adjusted for inflation
-  ira_annual_yield: Annotated[float, FieldSpec("IRA Annual Yield (Real)", 0.0, 0.15, step=0.005, default=0.07)] = 0.07
+  # Overall compounded annual yield % for investments in Trad IRA / 401k. NOT Adjusted for inflation
+  ira_annual_yield: Annotated[float, FieldSpec("IRA Annual Yield (Nominal)", 0.0, 0.15, step=0.005, default=0.07)] = 0.07
 
   # --- Retirement choices ---
   # Estimate from the SSA as to your retirement benefits obtained if taking retirement at 67 (full retirement age). Actual benefits will vary with retirement age
@@ -166,7 +167,8 @@ def calculate_fra_benefit(
 def process_year(year:int, age:int, params:Parameters, assets: Assets):
   """Advance the clock by one year.
    - Withdraw funds as described by parameters.
-   - Calculate investment earnings 
+   - Calculate investment earnings
+   Returns: AnnualData
   """
   print(f"===== Starting year {year}, age {age} =====")
   # Actual amount spent on things
@@ -230,11 +232,14 @@ def process_year(year:int, age:int, params:Parameters, assets: Assets):
   # This is how much we need to earn to hit target ACA_MAGI
   if (age < 65):
     agi_shortfall = params.target_aca_magi - taxes.aca_magi
-    print(f"Need to increase ACA MAGI by ${agi_shortfall:,.0f} to reach target AGI of ${params.target_aca_magi:,.0f} ")
-    # Now sell enough from taxable brokerage to reach target AGI
-    (sale_cap_gains, sale_proceeds) = assets.brokerage_holdings.sell_target_capital_gains(agi_shortfall)
-    annual_income.capital_gains_lt = sale_cap_gains
-    cashflow.brokerage_principal += sale_proceeds
+    if (agi_shortfall > 0):
+      print(f"Need to increase ACA MAGI by ${agi_shortfall:,.0f} to reach target AGI of ${params.target_aca_magi:,.0f} ", file=sys.stderr)
+      # Now sell enough from taxable brokerage to reach target AGI
+      (sale_cap_gains, sale_proceeds) = assets.brokerage_holdings.sell_target_capital_gains(agi_shortfall)
+      annual_income.capital_gains_lt = sale_cap_gains
+      cashflow.brokerage_principal += sale_proceeds
+    else:
+      print(f"ACA MAGI reached, not selling brokerage")
   else:
     print(f"Reached Medicare age")
     # TODO! Alternative spending shortfall method
@@ -295,8 +300,12 @@ def run_to_age(params : Parameters, assets: Assets, target_age: int):
   while age < target_age:
     year += 1
     age +=1
-    this_year = process_year(year, age, params, assets)
-    annual_data.append(this_year)
+    try:
+      this_year = process_year(year, age, params, assets)
+      annual_data.append(this_year)
+    except ValueError as e:
+      print(e)
+      break
   return annual_data
 
 
@@ -308,11 +317,11 @@ if __name__ == '__main__':
   holdings = BaseHoldings(cost_basis=450_000, unrealized_gains=260_000)
 
   params = Parameters()
-  params.annual_roth_spent = 1000
-  params.annual_savings_spent = 15_000
+  params.annual_roth_spent = 0
+  params.annual_savings_spent = 15_000*0
   params.savings_minimum_balance = 50_000
-  params.general_spending_target = 60_000
-  params.target_aca_magi = 62_000
+  params.general_spending_target = 60_000 * 0
+  params.target_aca_magi = 62_000 * 0
   #params.target_aca_magi = 42_000
   params.ss_claiming_age = 70
 
@@ -323,7 +332,7 @@ if __name__ == '__main__':
   assets.roth_ira_gains = 100_000
   assets.traditional_ira_funds = 700_000
 
-  x = run_to_age(params, assets, 65)
+  x = run_to_age(params, assets, 47)
 
 
   # target_proceeds = 50_000
