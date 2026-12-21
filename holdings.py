@@ -198,5 +198,10 @@ class HoldingsCsvLoader:
 
 
 if __name__ == '__main__':
-    holdings = BaseHoldings(100_000, 50_000)
-    holdings.sell_target_capital_gains(150_000)
+    holdings = BaseHoldings(cost_basis=10_124, unrealized_gains=172_809)
+    x = holdings.sell_target_capital_gains(32_331)
+    print(x)
+
+    #Need to increase ACA MAGI by $32,331 to reach target AGI of $43,000
+    #Assets before selling: Holdings(Total Value=$182,933; Cost Basis=$10,124; Unrealized Gains=$172,809; )
+    #Sold $584,202 with capital gains of $32,331

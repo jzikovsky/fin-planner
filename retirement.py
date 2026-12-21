@@ -48,6 +48,11 @@ class Parameters:
   dividend_reinvestment: Annotated[float, FieldSpec("Dividends Reinvested", 0.0, 1.0, step=0.05, default=0.0)] = 0.0
   # Amount below which savings cannot be withdrawn anymore
   savings_minimum_balance: Annotated[float, FieldSpec("Savings Minimum Amount", 0.0, 200_000.0, step=5_000.0, default=50_000.0)] = 50_000
+
+  # - Trad IRA Spend -
+  trad_ira_drawdown_age_start: Annotated[int, FieldSpec("Age to start Trad IRA", 60, 80, step=1, default=65)] = 65
+  trad_ira_drawdown: Annotated[float, FieldSpec("Trad IRA Drawdown", 0.0, 50_000.0, step=1000.0, default=0.0)] = 0.0
+
   # - Brokerage Selling Logic -
   # ACA MAGI target that still allows 0-premium ACA bronze plan
   target_aca_magi: Annotated[float, FieldSpec("Target ACA MAGI", 0.0, 150_000.0, step=1_000.0, default=43_000.0)] = 43_000.0
@@ -233,7 +238,7 @@ def process_year(year:int, age:int, params:Parameters, assets: Assets):
   if (age < 65):
     agi_shortfall = params.target_aca_magi - taxes.aca_magi
     if (agi_shortfall > 0):
-      print(f"Need to increase ACA MAGI by ${agi_shortfall:,.0f} to reach target AGI of ${params.target_aca_magi:,.0f} ", file=sys.stderr)
+      print(f"Need to increase ACA MAGI by ${agi_shortfall:,.0f} to reach target AGI of ${params.target_aca_magi:,.0f} ")
       # Now sell enough from taxable brokerage to reach target AGI
       (sale_cap_gains, sale_proceeds) = assets.brokerage_holdings.sell_target_capital_gains(agi_shortfall)
       annual_income.capital_gains_lt = sale_cap_gains
@@ -242,7 +247,14 @@ def process_year(year:int, age:int, params:Parameters, assets: Assets):
       print(f"ACA MAGI reached, not selling brokerage")
   else:
     print(f"Reached Medicare age")
-    # TODO! Alternative spending shortfall method
+    spend_shortfall = params.general_spending_target - cashflow.total()
+    print(f"Missing ${spend_shortfall:,.0f} to reach spend target of ${params.general_spending_target:,.0f} ")
+    if (spend_shortfall > 0):
+      trad_withdrawal = assets.withdraw_trad_ira(spend_shortfall)
+      cashflow.trad_ira_withdrawal += trad_withdrawal
+      annual_income.traditional_ira_distributions += trad_withdrawal
+      # TODO ! Here we have a recursive problem calculating taxes to find amount needed to withdraw which will cost more taxes!
+
 
   # At this point, tax-affecting cashflows are determined. Compute and pay taxes
   taxes = annual_income.calculate_all_taxes()
@@ -320,9 +332,9 @@ if __name__ == '__main__':
   params.annual_roth_spent = 0
   params.annual_savings_spent = 15_000*0
   params.savings_minimum_balance = 50_000
-  params.general_spending_target = 60_000 * 0
-  params.target_aca_magi = 62_000 * 0
-  #params.target_aca_magi = 42_000
+  params.general_spending_target = 60_000
+  #params.target_aca_magi = 62_000 * 0
+  params.target_aca_magi = 43_000
   params.ss_claiming_age = 70
 
   assets = Assets()
@@ -332,7 +344,7 @@ if __name__ == '__main__':
   assets.roth_ira_gains = 100_000
   assets.traditional_ira_funds = 700_000
 
-  x = run_to_age(params, assets, 47)
+  x = run_to_age(params, assets, 68)
 
 
   # target_proceeds = 50_000

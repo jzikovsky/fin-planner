@@ -68,6 +68,16 @@ class Assets:
     print(f"Withdrew ${actual_withdrawal:,.0f} from Savings, wanted ${amount:,.0f}")
     return actual_withdrawal
 
+  def withdraw_trad_ira(self, amount:float):
+    if (amount < 0):
+      raise ValueError("Amount must be > 0")
+    if amount == 0:
+      return 0
+    actual_withdrawal = min(self.traditional_ira_funds, amount)
+    self.traditional_ira_funds -= actual_withdrawal
+    print(f"Withdrew ${actual_withdrawal:,.0f} from Trad IRA, balance remaining ${self.traditional_ira_funds:,.0f} ")
+    return actual_withdrawal
+
   def withdraw_roth_no_penalty(self, age:int, amount:float) -> float:
     """
       Withdraw from Roth but not if it would incur a 10% penalty
