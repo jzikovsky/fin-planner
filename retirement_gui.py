@@ -10,7 +10,7 @@ from retirement import AnnualData, Parameters, run_to_age
 from assets import Assets
 from taxes import FieldSpec
 
-TARGET_AGE = 74
+TARGET_AGE = 90
 
 
 def _extract_field_specs(cls: type) -> list[tuple[str, type, FieldSpec]]:

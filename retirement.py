@@ -71,6 +71,7 @@ class AnnualCashFlow:
   dividends: float = 0
   brokerage_principal: float = 0
   trad_ira_withdrawal: float = 0
+  trad_ira_rmd: float = 0
   taxes: float = 0
   # premiums for health insurance (will be negative)
   health_insurance: float = 0
@@ -167,6 +168,26 @@ def calculate_fra_benefit(
   # print(f"Estimated Monthly FRA Benefit: ${calculate_fra_benefit(earnings):.2f}")
 
 
+# ====================================================================================
+RMD_DIVISORS_75_PLUS = (
+  24.6, 23.7, 22.9, 22.0, 21.1, 20.2, 19.4, 18.5, 17.7, 16.8,  # 75–84
+  16.0, 15.2, 14.4, 13.7, 12.9, 12.2, 11.5, 10.8, 10.1, 9.5,   # 85–94
+  8.9, 8.4, 7.8, 7.3, 6.8, 6.4, 6.0, 5.6, 5.2, 4.9,            # 95–104
+  4.6, 4.3, 4.1, 3.9, 3.7, 3.5, 3.4, 3.3, 3.1, 3.0,            # 105–114
+  2.9, 2.8, 2.7, 2.5, 2.3, 2.0                                 # 115–120+
+)
+
+def trad_ira_calculate_rmd(age: int, prior_year_end_balance: float) -> float:
+  """
+    Compute Required Minimum Distributions from trad IRA vs age.
+    Returns: annual RMD required.
+  """
+  if age < 75 or prior_year_end_balance <= 0:
+    return 0.0
+  divisor = RMD_DIVISORS_75_PLUS[min(age - 75, len(RMD_DIVISORS_75_PLUS) - 1)]
+  return round(prior_year_end_balance / divisor, 2)
+
+
 
 # ====================================================================================
 def process_year(year:int, age:int, params:Parameters, assets: Assets):
@@ -214,6 +235,16 @@ def process_year(year:int, age:int, params:Parameters, assets: Assets):
 
   # --- Now Trad IRA / 401k ----
   assets.appreciate_traditional_ira(params.ira_annual_yield)
+  # TODO: intentional spend?
+  trad_ira_withdrawal = 0
+  # Required Minimum Distributions
+  rmd = trad_ira_calculate_rmd(age, assets.traditional_ira_funds)
+  if (rmd > 0):
+    print(f"Trad IRA RMD: ${rmd:,.0f}")
+    if (rmd > trad_ira_withdrawal):
+      cashflow.trad_ira_rmd = (rmd - trad_ira_withdrawal)
+      assets.withdraw_trad_ira(cashflow.trad_ira_rmd)
+
 
   # --- Now taxable brokerage ---
   dividends_earned = assets.brokerage_holdings.total_value() * params.brokerage_dividend_yield
@@ -344,7 +375,7 @@ if __name__ == '__main__':
   assets.roth_ira_gains = 100_000
   assets.traditional_ira_funds = 700_000
 
-  x = run_to_age(params, assets, 68)
+  x = run_to_age(params, assets, 85)
 
 
   # target_proceeds = 50_000
