@@ -73,22 +73,23 @@ class BaseHoldings:
     """
      Sell assets so as to produce the given capital gains (if possible).
      Uses an average cost approximation
+     returns (actual_gains, total_proceeds)
     """
     if self.total_value() < 0.01:
       return (0, 0)
     print(f"Assets before selling: {self}")
-    # Each dollar of current value cost this many dollars
-    average_cost_fraction = self.cost_basis / (self.unrealized_gains + self.cost_basis)
+    # Gains per cost basis
+    gains_per_cost_basis = self.unrealized_gains / self.cost_basis
     # Amount we can actually do
-    total_gains = min(self.unrealized_gains, target_gains)
-    # To reach target gains, would need to sell this much
-    total_proceeds = total_gains / average_cost_fraction
-    cost_basis_of_sale = total_proceeds - total_gains
-    self.unrealized_gains -= total_gains
+    actual_gains = min(self.unrealized_gains, target_gains)
+    # Keep the same average cost per sale
+    cost_basis_of_sale = actual_gains / gains_per_cost_basis
+    total_proceeds = cost_basis_of_sale + actual_gains
+    self.unrealized_gains -= actual_gains
     self.cost_basis -= cost_basis_of_sale
-    print(f"Sold ${total_proceeds:,.0f} with capital gains of ${total_gains:,.0f}")
+    print(f"Sold ${total_proceeds:,.0f} with capital gains of ${actual_gains:,.0f}")
     print(f"Assets after selling: {self}")
-    return (total_gains, total_proceeds)
+    return (actual_gains, total_proceeds)
 
 
 
@@ -198,9 +199,15 @@ class HoldingsCsvLoader:
 
 
 if __name__ == '__main__':
-    holdings = BaseHoldings(cost_basis=10_124, unrealized_gains=172_809)
-    x = holdings.sell_target_capital_gains(32_331)
+  holdings = BaseHoldings(cost_basis=10_000, unrealized_gains=20_000)
+  for i in range(10):
+    x = holdings.sell_target_capital_gains(1_000)
     print(x)
+
+
+  # holdings = BaseHoldings(cost_basis=10_124, unrealized_gains=172_809)
+  # x = holdings.sell_target_capital_gains(32_331)
+  # print(x)
 
     #Need to increase ACA MAGI by $32,331 to reach target AGI of $43,000
     #Assets before selling: Holdings(Total Value=$182,933; Cost Basis=$10,124; Unrealized Gains=$172,809; )

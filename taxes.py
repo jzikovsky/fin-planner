@@ -358,6 +358,7 @@ def calculate_new_york_tax(
   """
   non_ss_agi, _qualified_divs, _net_ltcg, _taxable_rental = _compute_non_ss_agi(income)
 
+  # $20,000 of IRA / pension distributions are excluded at age 60+
   ira_exclusion = (
     min(NY_IRA_EXCLUSION_2026, max(0.0, income.traditional_ira_distributions))
     if income.age >= 60
