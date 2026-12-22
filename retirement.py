@@ -50,7 +50,7 @@ class Parameters:
   savings_minimum_balance: Annotated[float, FieldSpec("Savings Minimum Amount", 0.0, 200_000.0, step=5_000.0, default=50_000.0)] = 50_000
 
   # - Trad IRA Spend -
-  trad_ira_drawdown_age_start: Annotated[int, FieldSpec("Age to start Trad IRA", 60, 80, step=1, default=65)] = 65
+  trad_ira_drawdown_age_start: Annotated[int, FieldSpec("Age to start Trad IRA", 50, 80, step=1, default=65)] = 65
   trad_ira_drawdown: Annotated[float, FieldSpec("Trad IRA Drawdown", 0.0, 50_000.0, step=1000.0, default=0.0)] = 0.0
 
   # - Brokerage Selling Logic -
@@ -72,6 +72,7 @@ class AnnualCashFlow:
   brokerage_principal: float = 0
   trad_ira_withdrawal: float = 0
   trad_ira_rmd: float = 0
+  trad_ira_penalty: float = 0
   taxes: float = 0
   # premiums for health insurance (will be negative)
   health_insurance: float = 0
@@ -235,15 +236,23 @@ def process_year(year:int, age:int, params:Parameters, assets: Assets):
 
   # --- Now Trad IRA / 401k ----
   assets.appreciate_traditional_ira(params.ira_annual_yield)
-  # TODO: intentional spend?
-  trad_ira_withdrawal = 0
+  # Fixed Trad IRA draw down
+  if (age >= params.trad_ira_drawdown_age_start):
+    cashflow.trad_ira_withdrawal += params.trad_ira_drawdown
+    assets.withdraw_trad_ira(params.trad_ira_drawdown)
+    if (age < 60):
+      # 10% tax penalty if taking money out of trad IRA before age 59.5
+      cashflow.trad_ira_penalty -= 0.1 * cashflow.trad_ira_withdrawal
   # Required Minimum Distributions
   rmd = trad_ira_calculate_rmd(age, assets.traditional_ira_funds)
   if (rmd > 0):
     print(f"Trad IRA RMD: ${rmd:,.0f}")
-    if (rmd > trad_ira_withdrawal):
-      cashflow.trad_ira_rmd = (rmd - trad_ira_withdrawal)
+    if (rmd > cashflow.trad_ira_withdrawal):
+      cashflow.trad_ira_rmd = (rmd - cashflow.trad_ira_withdrawal)
       assets.withdraw_trad_ira(cashflow.trad_ira_rmd)
+  # Trad IRA is taxable as ordinary income
+  annual_income.traditional_ira_distributions += cashflow.trad_ira_withdrawal
+  annual_income.traditional_ira_distributions += cashflow.trad_ira_rmd
 
 
   # --- Now taxable brokerage ---

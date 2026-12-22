@@ -298,6 +298,8 @@ class RetirementPlannerApp:
       ("dividends", "Dividends"),
       ("brokerage_principal", "Brokerage Principal"),
       ("trad_ira_withdrawal", "Trad IRA Withdrawal"),
+      ("trad_ira_rmd", "Trad IRA RMD"),
+      ("trad_ira_penalty", "Trad IRA Penalty"),
       ("taxes", "Taxes"),
       ("health_insurance", "Health Insurance"),
       ("general_spending", "General Spending"),
