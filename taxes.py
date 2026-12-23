@@ -332,7 +332,12 @@ def calculate_federal_tax(income: AnnualIncome) -> AnnualTaxes:
     income.employment_income - ADDITIONAL_MEDICARE_THRESHOLD_SINGLE,
   )
 
-  federal_taxes = round(ordinary_tax + ltcg_tax + niit + additional_medicare, 2)
+  # Penalty for early Traditional IRA distributions
+  ira_penalty = 0
+  if (income.age < 60):
+    ira_penalty += income.traditional_ira_distributions * 0.1
+
+  federal_taxes = round(ordinary_tax + ltcg_tax + niit + additional_medicare + ira_penalty, 2)
   return AnnualTaxes(
     agi=round(agi, 2),
     aca_magi=round(magi_for_aca, 2),

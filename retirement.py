@@ -51,7 +51,7 @@ class Parameters:
 
   # - Trad IRA Spend -
   trad_ira_drawdown_age_start: Annotated[int, FieldSpec("Age to start Trad IRA", 50, 80, step=1, default=65)] = 65
-  trad_ira_drawdown: Annotated[float, FieldSpec("Trad IRA Drawdown", 0.0, 50_000.0, step=1000.0, default=0.0)] = 0.0
+  trad_ira_drawdown: Annotated[float, FieldSpec("Trad IRA Drawdown", 0.0, 100_000.0, step=1000.0, default=0.0)] = 0.0
 
   # - Brokerage Selling Logic -
   # ACA MAGI target that still allows 0-premium ACA bronze plan
@@ -69,10 +69,9 @@ class AnnualCashFlow:
   savings_principal: float = 0
   roth_withdrawal: float = 0
   dividends: float = 0
-  brokerage_principal: float = 0
+  brokerage_sale: float = 0
   trad_ira_withdrawal: float = 0
   trad_ira_rmd: float = 0
-  trad_ira_penalty: float = 0
   taxes: float = 0
   # premiums for health insurance (will be negative)
   health_insurance: float = 0
@@ -240,9 +239,6 @@ def process_year(year:int, age:int, params:Parameters, assets: Assets):
   if (age >= params.trad_ira_drawdown_age_start):
     cashflow.trad_ira_withdrawal += params.trad_ira_drawdown
     assets.withdraw_trad_ira(params.trad_ira_drawdown)
-    if (age < 60):
-      # 10% tax penalty if taking money out of trad IRA before age 59.5
-      cashflow.trad_ira_penalty -= 0.1 * cashflow.trad_ira_withdrawal
   # Required Minimum Distributions
   rmd = trad_ira_calculate_rmd(age, assets.traditional_ira_funds)
   if (rmd > 0):
@@ -282,7 +278,7 @@ def process_year(year:int, age:int, params:Parameters, assets: Assets):
       # Now sell enough from taxable brokerage to reach target AGI
       (sale_cap_gains, sale_proceeds) = assets.brokerage_holdings.sell_target_capital_gains(agi_shortfall)
       annual_income.capital_gains_lt = sale_cap_gains
-      cashflow.brokerage_principal += sale_proceeds
+      cashflow.brokerage_sale += sale_proceeds
     else:
       print(f"ACA MAGI reached, not selling brokerage")
   else:
@@ -325,9 +321,15 @@ def process_year(year:int, age:int, params:Parameters, assets: Assets):
         print(f"ERROR! RAN OUT OF MONEY!!!")
         raise ValueError(f"Ran out of money in year {year} (age {age})!")
   else:
-    # Have some extra proceeds, put it back into brokerage funds
-    assets.brokerage_holdings.buy_amount(purchase_date, extra_money)
-    cashflow.brokerage_principal -= extra_money
+    # Have some extra proceeds,
+    if False:
+      # put it back into brokerage funds
+      assets.brokerage_holdings.buy_amount(purchase_date, extra_money)
+      cashflow.brokerage_sale -= extra_money
+    else:
+      # Put it in plain savings
+      assets.savings_funds += extra_money
+      cashflow.savings_principal -= extra_money
 
   # ------- End of year inflation --------
   assets.apply_inflation(params.inflation)
